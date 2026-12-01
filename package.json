@@ -1,6 +1,6 @@
 {
   "name": "darktide-gameslantern-assisted-translation",
-  "version": "0.2.30",
+  "version": "0.2.34",
   "private": true,
   "scripts": {
     "build:w01:dev": "node scripts/w01/build-dev-extension.cjs",

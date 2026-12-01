@@ -1,8 +1,8 @@
 # W16 package and release runbook
 
-## Current status
+## W16 release history
 
-This repository has a Windows-only production packager and a pinned W15 baseline. The current Web Store item ID, published version, contact and listing selections have not been verified here; no upload or submission is recorded. The final `0.2.33` clean-index ZIP is at `F:\GitFile\Persion - Games\DarkTide-Web\.tmp\w16-startup-20261028\a02\upload-kit-0.2.33-ready\darktide-gameslantern-zh-tw-0.2.33.zip` with SHA-256 `2dfaa04cc3d6f2420855a49a1ac9dc49b5cdc2ef1f7115eb17d78966b7da77f9`. Before submitting, select the existing item and check its current version. If it is below `0.2.33`, this candidate version is eligible; if it is `0.2.33` or higher, rebuild with the next valid version above the actual listing. Do not create a new Store item or invent its ID or contact details.
+The final `0.2.33` clean-index ZIP is retained as historical evidence at `F:\GitFile\Persion - Games\DarkTide-Web\.tmp\w16-startup-20261028\a02\upload-kit-0.2.33-ready\darktide-gameslantern-zh-tw-0.2.33.zip` with SHA-256 `2dfaa04cc3d6f2420855a49a1ac9dc49b5cdc2ef1f7115eb17d78966b7da77f9`. For upload, verify the existing Web Store item, its published version, contact details and listing selections, then build and verify `0.2.34` using the steps below. If the published version is already `0.2.34` or higher, build the next valid version above it. No Store upload or submission is recorded.
 
 The A01 W16 production package suite passed 7/7 on the fixed W15 baseline, including a fresh-profile MV3 ZIP install, raw baseline verification, and offline reads. Its controlled-DOM integration verifies exact Brain Rupture list/detail and chainaxe matches, original-text restoration, a changed-description rejection, and an unmatched lasgun remaining original. The W11 DOM suite passed 9/9, including the existing unselected-candidate compatibility case and native `href`/image `alt` identity changes that remain untranslated until the original identity returns. These captured-DOM results are not live GamesLantern page results.
 
@@ -21,14 +21,14 @@ Run from a clean Windows checkout with the repository's existing Node runtime an
 ```powershell
 npm run icons:w16:render
 npm run test:w16:package
-npm run package:w16:release -- --version 0.2.33 --output-dir <new-absolute-output-directory>
+npm run package:w16:release -- --version 0.2.34 --output-dir <new-absolute-output-directory>
 ```
 
-The output directory must not already exist and should be outside the repository. If the existing Store version is at least `0.2.33`, use the next valid version above the actual listing. The builder accepts one to four canonical integer components, each no greater than 65535, rejects leading zeros and the all-zero version, and does not determine whether the chosen version is newer than the Store listing.
+The output directory must not already exist and should be outside the repository. If the existing Store version is at least `0.2.34`, use the next valid version above the actual listing. The builder accepts one to four canonical integer components, each no greater than 65535, rejects leading zeros and the all-zero version, and does not determine whether the chosen version is newer than the Store listing.
 
-Keep `package-receipt.json` with the ZIP outside the upload. Confirm its `extensionVersion`, W15 `contentVersion`, `buildId`, `dataRevision`, baseline pins, package file inventory and `archive.sha256`. The receipt is evidence for the local artifact; it does not mean Chrome reviewed, approved, or published it.
+Keep `package-receipt.json` with the ZIP outside the upload. Confirm its `extensionVersion`, package file inventory and `archive.sha256`. The receipt records the local artifact.
 
-The ZIP must have `manifest.json` at its root. Extract it to a new directory and compare every file's raw bytes to the `unpacked` directory and receipt. The archive allowlist contains the shared runtime, W15 `version.json`, manifest and four core domains, the four PNG icons, and `PRIVACY.md`. It must not contain test harnesses, test registries, fixtures, developer baselines, `node_modules`, local paths, or private evidence. The optional Web announcements domain is not downloaded or required by this extension.
+The ZIP must have `manifest.json` at its root. Extract it to a new directory and compare every file's raw bytes to the `unpacked` directory and receipt. The archive allowlist contains the shared runtime, the four PNG icons, and `PRIVACY.md` alongside the generated manifest.
 
 ## Local installation and verification
 
@@ -36,10 +36,10 @@ Use a fresh Chrome profile or a dedicated test browser. In `chrome://extensions`
 
 Before considering an artifact ready for review, verify:
 
-- the extension-local W15 baseline files can be read and pass raw size, SHA-256, schema, release, and four-domain checks while the browser is offline;
-- with network enabled, data requests are limited to the fixed data origin, use the fixed public JSON paths, omit credentials, and reject redirects;
+- with network enabled, the extension selects the game version from `/source-data/current.json`, downloads weapons, blessings, and terms from `/source-data/<gameVersion>/`, and loads skills through `/version.json` → `/data/<rev>/manifest.json` → `domains/skills-index.json` and `domains/skills/*.json`. Requests use the fixed host, omit credentials, and reject redirects;
+- after a successful download, the verified local snapshot can be reopened while offline;
 - a page with no exact, approved native identity match keeps its original text and does not gain owned translation details;
-- the blessing reference reader, if used, is labelled as local W15 data and does not mark the native page as translated or claim that blessing/tier applicability was verified;
+- the blessing reference reader, if used, shows the local snapshot version;
 - “切回原文” and disable restore the original page content;
 - ZIP contents and receipt still match after extraction.
 
@@ -53,7 +53,7 @@ The single purpose for the listing is: “Display reversible Traditional Chinese
 - the fixed data-site host permission and the exact content-script matches shown in the generated manifest;
 - local processing of supported page paths and native game-item fields for exact matching;
 - public JSON retrieval from the fixed HTTPS data origin with credentials omitted;
-- verified W15 baseline and snapshots stored locally in the extension's IndexedDB;
+- verified snapshots stored locally in the extension's IndexedDB;
 - no account, analytics SDK, advertising, form submission, or extension upload of page contents;
 - ordinary network metadata may be visible to the data site and to GamesLantern for the user's direct site visit.
 

@@ -2,7 +2,11 @@
 
 本文供使用者或 Root 在確認既有 Chrome Web Store 項目後上傳 W16 ZIP。這是上傳作業指引，不代表商店欄位已填、已送審或已核准。
 
-## 可交付候選
+## 目前上傳候選（0.2.34）
+
+依下方上傳步驟執行 `npm run package:w16:release`，在指定的輸出目錄取得 `darktide-gameslantern-zh-tw-0.2.34.zip` 與同次建置的 `package-receipt.json`。以該收據核對 ZIP 版號及 SHA-256，並留存收據供追溯。
+
+## 歷史候選與驗證紀錄（0.2.33）
 
 - 外掛版號：`0.2.33`
 - ZIP：`F:\GitFile\Persion - Games\DarkTide-Web\.tmp\w16-startup-20261028\a02\upload-kit-0.2.33-ready\darktide-gameslantern-zh-tw-0.2.33.zip`
@@ -17,7 +21,7 @@
 - 本次 ZIP 的 `/abilities` 請求被 HTTP 403 阻擋；detail 與 weapon 路徑未重試。較早 A01 `/abilities` 正向結果只適用於歷史 ZIP `0.2.32`。detail／weapon 正向結果仍是固定 DOM 的 MV3 驗證，不能標示為本次真站驗收。
 - 先前 A02 候選 `c9a183f2…` 曾在 390px 被廣告覆蓋攔截普通按鈕操作，已由本 SHA 取代，不要上傳舊 ZIP。
 
-正式 Store item ID、目前已發布版號、開發者聯絡方式和 Dashboard 欄位值尚未在本指南固定。請從已驗證的既有 Store item 讀取這些欄位，不要建立新 item 或猜填。若既有 item 版號低於 `0.2.33`，可使用 Root 最終收據中記載的 ZIP；若版號為 `0.2.33` 或更高，依下方命令重建一個高於 Dashboard 實際版號的候選。
+正式 Store item ID、目前已發布版號、開發者聯絡方式和 Dashboard 欄位值尚未在本指南固定。請從已驗證的既有 Store item 讀取這些欄位，不要建立新 item 或猜填。
 
 ## Listing 欄位草稿
 
@@ -39,7 +43,7 @@
 
 **遠端程式碼**
 
-`沒有遠端程式碼。JavaScript、CSS、圖示、W15 baseline 與 manifest 都隨 ZIP 封裝。外掛從固定 HTTPS 資料站讀取公開 JSON，回應只作資料，不作程式執行。`
+`外掛不執行遠端程式碼。JavaScript、CSS、圖示與 manifest 都隨 ZIP 封裝。外掛從固定 HTTPS 資料站下載公開 JSON，僅供本機比對與顯示。`
 
 ## 權限與網站範圍說明
 
@@ -47,7 +51,7 @@ Manifest 的普通 `permissions` 為空陣列，沒有 optional permissions。�
 
 **固定 data host permission**
 
-`https://darktide.tw-syuan.com/*` 用於 GET `/version.json`、被選版號指向的 manifest 及其四個核心 JSON 資料域。請求沒有 request body、略過登入憑證並拒絕 redirect；此外掛不要求帳號或寫入網站資料。
+`https://darktide.tw-syuan.com/*` 用於向固定資料站發送 GET。遊戲版本由 `/source-data/current.json` 選定，武器、祝福與術語從 `/source-data/<gameVersion>/` 下載。技能依序讀取 `https://darktide.tw-syuan.com/version.json`、`/data/<rev>/manifest.json`，再下載該 revision 下的 `domains/skills-index.json` 和 `domains/skills/*.json`。請求沒有 request body、省略登入憑證並拒絕重新導向。外掛不要求帳號或寫入網站資料。
 
 **Content-script matches**
 
@@ -67,7 +71,7 @@ Manifest 的普通 `permissions` 為空陣列，沒有 optional permissions。�
 
 - **本機處理**：在指定頁面讀取頁面路徑與原生遊戲項目的可見名稱、描述、連結、patch 標籤及武器圖示 metadata，以本機精確比對。這是頁面／瀏覽活動資料的本機處理；不要因內容不離開裝置而寫成完全沒有處理。
 - **外部傳輸**：外掛只向固定 data host 請求公開 JSON；不將頁面路徑、頁面文字、build、表單值或偏好放入 request body／URL，也不隨請求傳登入憑證。
-- **本機保存**：封裝附帶固定 W15 baseline；已驗證的公開 snapshots 可存在 extension IndexedDB，供 active/previous snapshot 與 update check 使用。不使用 Chrome Sync、Chrome local storage 或網站帳號。
+- **本機保存**：外掛將已下載並驗證的公開資料快照保存在擴充功能的 IndexedDB，供目前版本、前一個已驗證版本與更新檢查使用。離線時可使用先前儲存的快照。不使用 Chrome Sync、Chrome local storage 或網站帳號。
 - **未使用項目**：無外掛帳號、表單提交、廣告或行為分析 SDK；沒有把頁面內容上傳給開發者或分析服務的功能。
 - **一般連線資訊**：資料站可能看到 IP、請求時間、headers 和公開 JSON URL；GamesLantern 自己的網站請求依其網站政策處理。
 
@@ -76,18 +80,19 @@ Manifest 的普通 `permissions` 為空陣列，沒有 optional permissions。�
 ## 實際上傳步驟
 
 1. 在已核對的既有 Store item 中確認 item ID、目前版號、聯絡方式及 Privacy 欄位。若無法確認要更新哪個 item，先停止 Dashboard 操作，不建立另一個項目。
-2. 比較目前版號與 `0.2.33`。若目前低於 `0.2.33`，使用 Root 最終收據列出的候選 ZIP。若目前為 `0.2.33` 或更高，替換為高於實際版號的下一個有效版本。每次指定新的、尚不存在的輸出目錄：
+2. 從 Dashboard 確認目前版號。若低於 `0.2.34`，用下列命令建置 `0.2.34`。若目前版號為 `0.2.34` 或更高，將 `--version` 改為高於實際版號的下一個有效版本。每次建置請指定尚不存在的輸出目錄。
 
    ```powershell
    npm run test:w16:package
-   npm run package:w16:release -- --version 0.2.33 --output-dir <new-absolute-output-directory>
+   npm run package:w16:release -- --version 0.2.34 --output-dir <new-absolute-output-directory>
    ```
 
-   `0.2.33` 是本次候選版號；程式只驗 Chrome manifest 版號格式，不會替你核實商店目前版號。
-3. 上傳前用 `Get-FileHash <zip-path> -Algorithm SHA256` 核對候選 ZIP SHA。若有重建，以新 `package-receipt.json` 的版號、W15 identity、檔案 inventory 和 archive SHA 為準；不要沿用舊 receipt。
+3. 從輸出目錄取出本次建置的 ZIP，並用同目錄的 `package-receipt.json` 核對 `extensionVersion` 與封裝檔案清單。上傳前執行 `Get-FileHash <zip-path> -Algorithm SHA256`，確認結果與收據的 `archive.sha256` 一致。
 4. 在既有 item 的 Dashboard 選擇上傳 ZIP 功能，只選 `.zip`，不要上傳 unpacked 資料夾或 receipt。確認 Dashboard 讀到的 manifest 版號、權限、網站範圍與本文件一致；若出現額外權限或 ZIP 錯誤，先停止並記錄錯誤。
 5. 將實際 item ID、上傳版號、檔案 SHA、上傳／處理狀態與 Dashboard 顯示的 review state 記入交付紀錄。只有 Dashboard 顯示成功處理才可稱已上傳；只有實際狀態更新才可稱已送審或已核准。
 
 ## 重要功能限制
 
-正式包不含 W11 測試用 proof registry；它以已驗證的 W15 資料集逐項比對原生名稱、描述、路徑與武器圖示，只翻譯唯一精確匹配。A02 增加的祝福閱讀器只是本機資料參考：右下控制面板會顯示本機資料版號，並說明尚未驗證此頁原生祝福或階級適用性；它不會建立原生翻譯記錄。此 SHA 的真站祝福閱讀器已驗證；本次 `/abilities` 被 HTTP 403 阻擋，detail 與 weapon 路徑未測。較早 A01 `/abilities` 正向證據只屬於 `0.2.32` ZIP。固定 DOM MV3 測試通過不等於其他 live route 已驗收，也不能宣稱 GamesLantern 整站版本等於 W15 資料版本。未知或漂移項目仍保留原文；不得把 test proof 加入商店 ZIP。
+正式包以已驗證的本機快照逐項比對原生名稱、描述、路徑與武器圖示，只翻譯唯一精確匹配。未知或漂移項目保留原文。祝福閱讀器供本機資料參考，右下控制面板會顯示本機資料版號，並說明尚未驗證此頁原生祝福或階級適用性。正式包排除 W11 測試用 proof registry。
+
+`0.2.33` 的真站祝福閱讀器已驗證。當時 `/abilities` 被 HTTP 403 阻擋，detail 與 weapon 路徑未測。較早 A01 `/abilities` 正向證據只屬於 `0.2.32` ZIP。固定 DOM MV3 測試與本機快照版號各自只涵蓋受測頁面與已驗證的資料。
