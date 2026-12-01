@@ -6,7 +6,31 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 const encode = doc => JSON.stringify(doc, null, 2) + '\n';
 
-function skillTransport(data = fixture(), { editIndex, editShard, editManifest, editVersion, serializeShard = encode } = {}) {
+function weaponDomains(data, { weaponLayout, editWeaponIndex, editWeaponShard }) {
+  const isSeries = weaponLayout === 'series';
+  const index = { gameVersion: data.weapons.gameVersion, category: 'weapons-index', items: [] };
+  if (isSeries) Object.assign(index, { schemaVersion: '1.0.0', families: {} });
+  const shards = new Map();
+  for (const item of data.weapons.items) {
+    const { family, mark } = item.values;
+    const group = isSeries ? family.replace(/_p\d+$/, '') : family;
+    const path = 'domains/weapons/' + group + '-' + hash(group).slice(0, 16) + '.json';
+    if (!shards.has(path)) {
+      shards.set(path, { ...data.weapons, items: [], ...(isSeries ? { seriesId: group } : {}) });
+    }
+    shards.get(path).items.push(structuredClone(item));
+    index.items.push({ id: item.id, name: structuredClone(item.name), family, mark, path, ...(isSeries ? { seriesId: group } : {}) });
+  }
+  editWeaponIndex?.(index);
+  const payloads = { 'domains/weapons-index.json': encode(index) };
+  for (const [path, shard] of shards) {
+    editWeaponShard?.(shard, path);
+    payloads[path] = encode(shard);
+  }
+  return payloads;
+}
+
+function skillTransport(data = fixture(), { editIndex, editShard, editManifest, editVersion, serializeShard = encode, weaponLayout, editWeaponIndex, editWeaponShard } = {}) {
   const { items, ...fields } = data.skills;
   const { gameVersion, schemaVersion } = fields;
   const indexPath = 'domains/skills-index.json';
@@ -21,8 +45,12 @@ function skillTransport(data = fixture(), { editIndex, editShard, editManifest, 
   }) };
   editIndex?.(index);
   payloads[indexPath] = encode(index);
+  const skillShards = Object.keys(payloads).filter(path => path !== indexPath);
+  Object.assign(payloads, weaponDomains(data, { weaponLayout, editWeaponIndex, editWeaponShard }));
   const files = Object.entries(payloads).reverse().map(([path, body]) => ({
-    kind: path === indexPath ? 'skills-index' : 'skill', path, sizeBytes: Buffer.byteLength(body), sha256: hash(body), dependencies: []
+    kind: path === indexPath ? 'skills-index' : path.startsWith('domains/skills/') ? 'skill'
+      : path === 'domains/weapons-index.json' ? 'weapons-index' : 'weapon-family',
+    path, sizeBytes: Buffer.byteLength(body), sha256: hash(body), dependencies: []
   }));
   const manifest = { schemaVersion: '3.1.0', gameVersion, source: {}, files };
   editManifest?.(manifest);
@@ -37,7 +65,7 @@ function skillTransport(data = fixture(), { editIndex, editShard, editManifest, 
   const routes = Object.fromEntries(Object.entries(payloads).map(([path, body]) => [base + path, { body }]));
   routes[manifestPath] = { body: manifestBody };
   routes['/version.json'] = { body: encode(version) };
-  return { routes, manifestPath, shardPaths: Object.keys(payloads).filter(path => path !== indexPath).map(path => base + path) };
+  return { routes, manifestPath, shardPaths: skillShards.map(path => base + path) };
 }
 
 async function localSource(data = fixture(), options = {}) {

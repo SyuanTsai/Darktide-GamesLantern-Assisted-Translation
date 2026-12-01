@@ -51,7 +51,7 @@ Manifest 的普通 `permissions` 為空陣列，沒有 optional permissions。�
 
 **固定 data host permission**
 
-`https://darktide.tw-syuan.com/*` 用於向固定資料站發送 GET。遊戲版本由 `/source-data/current.json` 選定，武器、祝福與術語從 `/source-data/<gameVersion>/` 下載。技能依序讀取 `https://darktide.tw-syuan.com/version.json`、`/data/<rev>/manifest.json`，再下載該 revision 下的 `domains/skills-index.json` 和 `domains/skills/*.json`。請求沒有 request body、省略登入憑證並拒絕重新導向。外掛不要求帳號或寫入網站資料。
+`https://darktide.tw-syuan.com/*` 用於向固定資料站發送 GET。遊戲版本由 `/source-data/current.json` 選定。技能與武器透過 `/version.json` 和 `/data/<rev>/manifest.json` 取得各自的索引及明細檔。祝福、術語及舊版型號索引對應的武器從 `/source-data/<gameVersion>/` 下載。請求沒有 request body、省略登入憑證並拒絕重新導向。外掛不要求帳號或寫入網站資料。
 
 **Content-script matches**
 

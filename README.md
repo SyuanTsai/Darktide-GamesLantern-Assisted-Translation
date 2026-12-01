@@ -23,7 +23,7 @@
 
 **Privacy:** The extension matches page content locally in the browser and does not upload it. It fetches public data from a fixed HTTPS data site. See the [privacy policy](PRIVACY.md).
 
-**Data sources.** `/source-data/current.json` selects the game version. The extension loads skills through `/version.json` → `/data/<rev>/manifest.json` → `domains/skills-index.json` and `domains/skills/*.json`. Weapons, blessings, and terms come from `/source-data/<gameVersion>/`.
+**Data sources.** `/source-data/current.json` selects the game version. The extension reads the skills and weapons indexes and their detail files through `/version.json` and `/data/<rev>/manifest.json`. Blessings, terms, and weapons from the earlier model-index release use `/source-data/<gameVersion>/`.
 
 **Attribution:** Original page content comes from GamesLantern. This community extension has no official affiliation with GamesLantern, Fatshark, or Games Workshop.
 
@@ -50,7 +50,7 @@
 
 **隱私：** 擴充功能在瀏覽器本機比對頁面內容，不會上傳這些內容。它從固定的 HTTPS 資料站下載公開資料。詳見[隱私政策](PRIVACY.md)。
 
-**資料來源。** 由 `/source-data/current.json` 決定遊戲版本。技能依序讀取 `/version.json` → `/data/<rev>/manifest.json` → `domains/skills-index.json` 與 `domains/skills/*.json`。武器、祝福及術語從 `/source-data/<gameVersion>/` 讀取。
+**資料來源。** 由 `/source-data/current.json` 決定遊戲版本。技能與武器透過 `/version.json` 和 `/data/<rev>/manifest.json` 取得各自的索引及明細檔。祝福、術語及舊版型號索引對應的武器從 `/source-data/<gameVersion>/` 讀取。
 
 **內容來源：** 原始頁面內容來自 GamesLantern。這款社群擴充功能與 GamesLantern、Fatshark 或 Games Workshop 均無官方關係。
 

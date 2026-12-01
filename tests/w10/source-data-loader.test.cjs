@@ -62,9 +62,9 @@ test('UnitT11_rejects_empty_skills_index', async () => {
 test('UnitT20_拒絕技能manifest雜湊版本及修訂不符', async () => {
   const data = withSkills(3);
   for (const [options, message] of [
-    [{ editVersion: v => { v.game_releases[0].manifest_sha256 = '0'.repeat(64); } }, /skills manifest SHA-256 mismatch/],
-    [{ editManifest: m => { m.schemaVersion = '3.0.0'; } }, /skills manifest schemaVersion/],
-    [{ editManifest: m => { m.dataRevision = '0'.repeat(64); } }, /skills manifest dataRevision hash mismatch/]
+    [{ editVersion: v => { v.game_releases[0].manifest_sha256 = '0'.repeat(64); } }, /Web manifest SHA-256 mismatch/],
+    [{ editManifest: m => { m.schemaVersion = '3.0.0'; } }, /Web manifest schemaVersion/],
+    [{ editManifest: m => { m.dataRevision = '0'.repeat(64); } }, /Web manifest dataRevision hash mismatch/]
   ]) {
     const web = skillTransport(data, options);
     const { calls, snapshot } = fakeSkillDownload(data, web.routes);
@@ -199,9 +199,9 @@ test('UnitT70_技能索引唯一性與manifest清單一致', async () => {
 test('UnitT80_拒絕遺漏版本及不安全技能路徑', async () => {
   const data = withSkills(3);
   for (const [options, message, expectedCalls] of [
-    [{ editVersion: v => { v.game_releases = []; } }, /skills release pointer is missing/, 1],
-    [{ editVersion: v => { v.game_releases[0].manifest_path = '/data/../manifest.json'; } }, /skills manifest path is invalid/, 1],
-    [{ editVersion: v => { v.game_releases[0].manifest_path = `/data/${'a'.repeat(64)}/manifest.json`; } }, /skills manifest path is invalid/, 1],
+    [{ editVersion: v => { v.game_releases = []; } }, /Web release pointer is missing/, 1],
+    [{ editVersion: v => { v.game_releases[0].manifest_path = '/data/../manifest.json'; } }, /Web manifest path is invalid/, 1],
+    [{ editVersion: v => { v.game_releases[0].manifest_path = `/data/${'a'.repeat(64)}/manifest.json`; } }, /Web manifest path is invalid/, 1],
     [{ editIndex: index => { index.items[0].path = 'domains/skills/../escape.json'; } }, /skills index.*invalid shard path/, 3]
   ]) {
     const { routes } = skillTransport(data, options);
@@ -239,9 +239,9 @@ test('UnitT91_技能版本與manifest容量邊界', async () => {
   routes['/version.json'].body = pad(JSON.stringify(version), 64 * 1024);
   await fakeSkillDownload(data, routes).snapshot;
   await assert.rejects(fakeSkillDownload(data, { ...routes, '/version.json': { body: routes['/version.json'].body + ' ' } }).snapshot,
-    /skills version.json exceeds the 64 KiB limit/);
+    /Web version.json exceeds the 64 KiB limit/);
   routes[manifestPath].body += ' ';
-  await assert.rejects(fakeSkillDownload(data, routes).snapshot, /skills manifest exceeds the 512 KiB limit/);
+  await assert.rejects(fakeSkillDownload(data, routes).snapshot, /Web manifest exceeds the 512 KiB limit/);
 });
 // Scenario: the skills manifest is approximately the size of the production manifest.
 // Purpose: accept a valid 370,000-byte manifest and reconstruct the skills document.
@@ -266,7 +266,7 @@ test('UnitT93_rejects_oversized_skills_manifest', async () => {
   routes[manifestPath].body = manifest + ' '.repeat(512 * 1024 + 1 - Buffer.byteLength(manifest));
   assert.equal(Buffer.byteLength(routes[manifestPath].body), 512 * 1024 + 1);
   const { calls, snapshot } = fakeSkillDownload(data, routes);
-  await assert.rejects(snapshot, /skills manifest exceeds the 512 KiB limit/);
+  await assert.rejects(snapshot, /Web manifest exceeds the 512 KiB limit/);
   assert.deepEqual(calls, ['/version.json', manifestPath]);
 });
 
@@ -303,6 +303,93 @@ test('UnitT94_reports_shard_size_error_when_cancel_stalls', async (t) => {
   });
 });
 
+function withWeaponModels() {
+  const data = fixture();
+  const [original] = data.weapons.items;
+  data.weapons.items = [['autogun_p1', 'm2'], ['lasgun_p1', 'm1'], ['autogun_p2', 'm1'], ['autogun_p1', 'm1']]
+    .map(([family, mark]) => {
+      const item = structuredClone(original);
+      item.id = 'darktide:weapon:' + family + ':' + mark;
+      Object.assign(item.values, { family, mark });
+      return item;
+    });
+  return data;
+}
+
+// Scenario: two series contain several models and marks, interleaved in the index.
+// Purpose: fetch each series once and preserve the original document, mark order, and stored snapshot format.
+test('UnitT95_驗證武器系列快照並保留型號與mark順序', async () => {
+  const data = withWeaponModels();
+  const web = skillTransport(data, { weaponLayout: 'series' });
+  const { calls, snapshot } = fakeSkillDownload(data, web.routes);
+  const result = await snapshot;
+  assert.deepEqual(result.documents.weapons, data.weapons);
+  assert.equal(calls.filter(path => path === web.manifestPath).length, 1);
+  assert.equal(calls.filter(path => path.endsWith('/domains/weapons-index.json')).length, 1);
+  assert.equal(calls.filter(path => path.includes('/domains/weapons/')).length, 2);
+  assert.ok(!calls.some(path => /^\/source-data\/[^/]+\/weapons/.test(path)));
+  assert.equal(Buffer.from(result.files.weapons).toString('utf8'), JSON.stringify(data.weapons) + '\n');
+  const stored = await loader.verifyStoredSnapshot({ currentBytes: result.currentBytes, files: result.files, cryptoApi: webcrypto });
+  const legacy = await loader.verifyStoredSnapshot({ ...raw(data), cryptoApi: webcrypto });
+  assert.equal(stored.digest, result.digest);
+  assert.deepEqual(legacy.documents.weapons, stored.documents.weapons);
+});
+
+// Scenario: the previous Web revision advertises one file per model in its unversioned weapons index.
+// Purpose: keep the verified original transport available for that revision.
+test('UnitT96_舊版型號索引使用原始武器傳輸', async () => {
+  const data = withWeaponModels();
+  const web = skillTransport(data);
+  const { calls, snapshot } = fakeSkillDownload(data, web.routes);
+  const result = await snapshot;
+  assert.deepEqual(result.documents.weapons, data.weapons);
+  assert.ok(calls.some(path => path.endsWith('/domains/weapons-index.json')));
+  assert.ok(calls.some(path => path.endsWith('/weapons.json')));
+  assert.ok(!calls.some(path => path.includes('/domains/weapons/')));
+});
+
+// Scenario: the verified release descriptor and delivered bytes disagree, or the series is unavailable.
+// Purpose: reject size, hash, or HTTP faults before retaining a weapon snapshot.
+test('UnitT97_拒絕武器索引與系列檔的雜湊大小及HTTP錯誤', async () => {
+  const data = withWeaponModels();
+  for (const [mutate, message] of [
+    [m => { m.files.find(row => row.kind === 'weapons-index').sha256 = '0'.repeat(64); }, /weapons index SHA-256 mismatch/],
+    [m => { m.files.find(row => row.kind === 'weapons-index').sizeBytes++; }, /weapons index size mismatch/],
+    [m => { m.files.find(row => row.kind === 'weapon-family').sha256 = '0'.repeat(64); }, /weapon series .*SHA-256 mismatch/],
+    [m => { m.files.find(row => row.kind === 'weapon-family').sizeBytes++; }, /weapon series .*size mismatch/],
+    [m => { m.files.find(row => row.kind === 'weapon-family').sizeBytes = 16 * 1024 * 1024 + 1; }, /weapon series .*manifest size or SHA-256 is invalid/],
+    [null, /weapon series .*HTTP status is not 200: 404/]
+  ]) {
+    const web = skillTransport(data, { weaponLayout: 'series', editManifest: mutate });
+    if (!mutate) delete web.routes[Object.keys(web.routes).find(path => path.includes('/domains/weapons/'))];
+    const { calls, snapshot } = fakeSkillDownload(data, web.routes);
+    await assert.rejects(snapshot, message);
+    assert.ok(!calls.some(path => path.startsWith('/source-data/')));
+  }
+});
+
+// Scenario: a hash-valid release has an incomplete, ambiguous, or mixed weapon mapping.
+// Purpose: require a bijection between indexed IDs and detail entries and reject unsafe or ambiguous references.
+test('UnitT98_拒絕武器系列和mark涵蓋不一致', async () => {
+  const data = withWeaponModels();
+  for (const [options, message] of [
+    [{ editWeaponIndex: i => { i.items.push(i.items[0]); } }, /weapons index .*duplicate id/],
+    [{ editWeaponIndex: i => { i.items[0].mark = 'm9'; } }, /weapon series .*mark mismatch/],
+    [{ editWeaponIndex: i => { i.items[0].path = 'domains/weapons/../outside.json'; } }, /weapons index .*path/],
+    [{ editWeaponIndex: i => { delete i.schemaVersion; } }, /weapons index .*identity or layout/],
+    [{ editManifest: m => { m.files = m.files.filter(row => row.kind !== 'weapons-index'); } }, /weapon manifest .*weapons-index/],
+    [{ editWeaponIndex: i => { i.items = i.items.filter(item => item.seriesId !== 'lasgun'); } }, /weapons index .*unreferenced/],
+    [{ editWeaponShard: s => { if (s.seriesId === 'autogun') s.items.pop(); } }, /weapon series .*mark coverage mismatch/],
+    [{ editWeaponShard: s => { if (s.seriesId === 'autogun') s.items[1] = s.items[0]; } }, /unique ids/],
+    [{ editWeaponShard: s => { s.sourceCommit = 'a'.repeat(40); } }, /category identity/]
+  ]) {
+    const { routes } = skillTransport(data, { weaponLayout: 'series', ...options });
+    const { calls, snapshot } = fakeSkillDownload(data, routes);
+    await assert.rejects(snapshot, message);
+    assert.ok(!calls.some(path => path.startsWith('/source-data/')));
+  }
+});
+
 // Scenario: current points at a complete local set. Purpose: fixed URL and revalidation contract.
 test('InterT10_下載完整快照並保留請求防護', async () => {
   for (const version of ['1.13.4', '1.14', '1.13.4.1']) {
@@ -310,7 +397,8 @@ test('InterT10_下載完整快照並保留請求防護', async () => {
     try {
       const current = await loader.fetchCurrent(server);
       const snapshot = await loader.downloadSnapshot({ ...server, ...current, cryptoApi: webcrypto });
-      assert.equal(snapshot.identity.gameVersion, version); assert.equal(server.requests.length, 11);
+      assert.equal(snapshot.identity.gameVersion, version); assert.equal(server.requests.length, 12);
+      assert.equal(server.requests.filter(({ url }) => url.endsWith('/domains/weapons-index.json')).length, 1);
       assert.ok(Object.isFrozen(snapshot.documents.skills));
       for (const { url, init } of server.requests) {
         const request = new URL(url);
@@ -400,12 +488,16 @@ test('InterT12_manifest與分片異常均拒絕且不回退', async () => {
     const t = transport(data); mutate(t.manifest); t.routes['weapons.manifest.json'].body = JSON.stringify(t.manifest);
     const server = await localSource(data, { routes: t.routes });
     try { await assert.rejects(loader.downloadSnapshot({ ...server, ...raw(data), cryptoApi: webcrypto }));
-      assert.ok(!server.requests.some(x => /weapons\.json$/.test(x.url)) || server.requests.length === 6);
+      const rawPaths = server.requests.map(({ url }) => new URL(url).pathname).filter(path => path.startsWith('/source-data/'));
+      const base = '/source-data/' + data.current.gameVersion + '/';
+      assert.deepEqual(rawPaths, rawPaths.length === 1 ? [base + 'weapons.manifest.json']
+        : [base + 'weapons.manifest.json', base + 'weapons.json']);
     } finally { await server.close(); }
   }
   for (const route of [{status:403}, {status:500}, {status:302, headers:{location:'/elsewhere'}}, {mime:'text/html', body:'{}'}, {body:'{'}, {body:' '.repeat(65537)}]) {
     const server = await localSource(data, { routes: { 'weapons.manifest.json': route } });
-    try { await assert.rejects(loader.downloadSnapshot({ ...server, ...raw(data), cryptoApi: webcrypto })); assert.equal(server.requests.length, 5); }
+    try { await assert.rejects(loader.downloadSnapshot({ ...server, ...raw(data), cryptoApi: webcrypto })); assert.deepEqual(server.requests.filter(({ url }) => url.includes('/source-data/')).map(({ url }) => new URL(url).pathname),
+      ['/source-data/' + data.current.gameVersion + '/weapons.manifest.json']); }
     finally { await server.close(); }
   }
 });

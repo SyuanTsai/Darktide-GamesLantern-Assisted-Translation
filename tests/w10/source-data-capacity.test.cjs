@@ -46,14 +46,14 @@ test('UnitT70_manifest容量邊界與串流取消', async () => {
   for (const extra of [0,1]) {
     routes['weapons.manifest.json'].body = json + ' '.repeat(64*1024 + extra - Buffer.byteLength(json));
     const t = fake(routes);
-    if (!extra) await download(s,t); else { await assert.rejects(download(s,t), {message:'weapons manifest exceeds the 64 KiB limit'}); assert.equal(t.stats.cancels,1); assert.equal(t.stats.reads,9); assert.deepEqual(t.calls.slice(4),['weapons.manifest.json']); }
+    if (!extra) await download(s,t); else { await assert.rejects(download(s,t), {message:'weapons manifest exceeds the 64 KiB limit'}); assert.equal(t.stats.cancels,1); assert.equal(t.stats.reads,11); assert.deepEqual(t.calls.filter(name => !name.startsWith('/')),['weapons.manifest.json']); }
   }
 });
 // Scenario: valid bytes at and beyond the per-category limit. Purpose: reject oversized declarations before payload.
 test('UnitT71_單類容量邊界', async () => {
   for (const extra of [0,1]) {
     const s = setup({weapons:FILE+extra}), t = fake(routesFor(s));
-    if (!extra) await download(s,t); else { await assert.rejects(download(s,t), {message:'weapons manifest is invalid'}); assert.deepEqual(t.calls.slice(4),['weapons.manifest.json']); }
+    if (!extra) await download(s,t); else { await assert.rejects(download(s,t), {message:'weapons manifest is invalid'}); assert.deepEqual(t.calls.filter(name => !name.startsWith('/')),['weapons.manifest.json']); }
   }
 });
 // Scenario: retained files total exactly 64 MiB or one byte more after download or when read from storage.
@@ -86,7 +86,7 @@ test('UnitT73_manifest欄位與表示法邊界', async () => {
     if (kind === 'extra') m.parts[0].extra = true;
     const routes = routesFor(s); routes['weapons.manifest.json'] = {body:JSON.stringify(m)}; for (const p of m.parts) routes[p.path] = {body:s.files.weapons.subarray(p.offset,p.offset+p.sizeBytes), binary:m.representation !== 'single'}; const t = fake(routes);
     await assert.rejects(download(s,t), {message: kind === 'extra' || kind === 'part-size' ? 'weapons manifest part is invalid' : 'weapons manifest is invalid'});
-    assert.deepEqual(t.calls.slice(4),['weapons.manifest.json']);
+    assert.deepEqual(t.calls.filter(name => !name.startsWith('/')),['weapons.manifest.json']);
   }
   for (const size of [PART,PART+1]) { const s = setup({weapons:size}), t = fake(routesFor(s)); await download(s,t); }
 });
