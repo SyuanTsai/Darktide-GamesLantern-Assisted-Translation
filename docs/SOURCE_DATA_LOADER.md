@@ -2,20 +2,28 @@
 
 載入器固定讀取 `https://darktide.tw-syuan.com/source-data/current.json` 來選擇遊戲版本。正式建置使用這個來源，dev 建置使用固定的 preview origin。遊戲版本支援兩到四段數字。
 
-- 技能從 `/version.json` 選出同遊戲版本的 release pointer，驗證 `/data/<rev>/manifest.json` 的 SHA-256、schema `3.1.0`、遊戲版本及重算的 revision。再驗證 `domains/skills-index.json` 與 `domains/skills/*.json` 的大小及 SHA-256，核對索引與分檔清單、每個技能 id 及分檔的頂層欄位。每次最多平行下載 8 份技能，依索引順序重組並以 UTF-8 JSON 交給既有快照驗證。技能下載失敗時拒絕整組，沒有舊 URL 回退。
-- 武器、祝福及術語讀取 `/source-data/<gameVersion>/<category>.manifest.json`。只有 manifest 回傳 404 時才讀取同目錄的 `<category>.json`。HTTP、redirect、MIME、格式、長度或雜湊不符時拒絕整組。
+- 技能與武器共用同一份 Web 發布 manifest。讀取 `/version.json` 選出同遊戲版本的發布資訊，核對 `/data/<rev>/manifest.json` 的 SHA-256、schema `3.1.0`、遊戲版本及重算的 revision。
+- 技能下載 `domains/skills-index.json` 與 `domains/skills/*.json`，核對大小、SHA-256、索引與分檔清單、技能 id 與分檔頂層欄位，再依索引順序重組。
+- 武器下載 `domains/weapons-index.json`。索引版本為 `1.0.0` 時，驗證 `domains/weapons/*.json` 的大小、SHA-256、系列路徑與型號及 mark 的完整對應。依索引順序重組為緊湊的 Source-Data JSON 沿用既有快照格式。每一類最多同時下載 8 個明細檔。
+- 祝福、術語及舊武器索引對應的原始資料，讀取 `/source-data/<gameVersion>/<category>.manifest.json`。只有這個原始傳輸 manifest 回傳 404 時才讀取同目錄的 `<category>.json`。HTTP、redirect、MIME、格式、長度或雜湊不符時拒絕整組。
 
 契約依 DarkTide-Source-Data main `0d56c90`（WP2b 合併後） 的六份 schema 手寫驗證，包含必填、額外欄位、條件規則及巢狀 values。另檢查四欄識別（schemaVersion、gameVersion、sourceCommit、textBatch）、分類、current.path／versions、唯一 id 與分類前綴；拒絕可執行內容、危險鍵、BOM 與無效 UTF-8。任一檔案不符即拒絕整組。選填的 `retainedFrom` 經驗證後接受，但不顯示，也不影響比對或覆寫。null 文字原樣保留，沒有 approval／review 條件。
 
 所有 fetch 使用 `cache: 'no-cache'`、CORS、省略 credentials、拒絕 redirect，並檢查最終 URL。JSON 使用 `application/json`（charset 若指定須為 UTF-8）。`/source-data/` 分片使用 `application/octet-stream`，其 manifest 驗證欄位、版本、分類、序號、連續 offset、大小及由分類和序號推導的同目錄檔名。`single` 下載一個不超過 20 MiB 的 JSON。超過 20 MiB 時使用 `raw-byte-shards`，依序下載固定 20 MiB 分片（最後一片可較小），驗證每片實際大小與 SHA-256，串接後驗證總大小與總 SHA-256，再以原始 bytes 交給既有驗證流程。雜湊用於驗證同一來源發布的檔案是否一致。
 
-`current.json`、`version.json` 和 `/source-data/` manifest 各上限 64 KiB，Web manifest 上限 512 KiB，其餘每份檔案及重組後每類上限 32 MiB（33,554,432 bytes）。`downloadSnapshot` 的下載上限為 96 MiB，依實收的 `version.json`、manifest、索引、分片及其餘分類內容位元組計算。保留的快照上限為 64 MiB，包含 `current.json`、重組後的 skills 及其餘三類。每完成一類就檢查保留大小，再開始下載下一類。`/source-data/` 每類最多 2 片。`fetchCurrent` 逾時 30 秒，`downloadSnapshot` 因約 620 個技能請求而逾時 90 秒，兩者均支援取消。1.13.4 weapons 原始檔為 26,580,658 bytes，約佔單類上限的 79%。
+`current.json`、`version.json` 和 `/source-data/` manifest 各上限 64 KiB，Web manifest 上限 512 KiB，Web 武器索引與系列檔的個別上限為 16 MiB，其餘分類檔案與重組後每類上限為 32 MiB（33,554,432 bytes）。`downloadSnapshot` 的下載上限為 96 MiB，依實收的 `version.json`、manifest、索引、分片及其餘分類內容位元組計算。保留的快照上限為 64 MiB，包含 `current.json`、重組後的技能、武器與另外兩類。每完成一類就檢查保留大小，再開始下載下一類。`/source-data/` 每類最多 2 片。`fetchCurrent` 逾時 30 秒，`downloadSnapshot` 上限 90 秒，兩者均支援取消。1.13.4 正式武器重組結果為 26,597,253 bytes，約佔單類上限的 79%。
 
 快照存於新 IndexedDB `darktide-w10-source-data-snapshots-v1` 的單一 `source-data` scope，以 gameVersion＋sourceCommit＋textBatch＋本機 raw bytes SHA-256 作鍵。摘要採固定分類順序與長度框定，只用於偵測本機損毀，沒有遠端 SHA 釘選。讀取時重新驗證 bytes、identity、digest；staging 與 generation／CAS 保護整組原子啟用。舊資料庫不讀寫也不刪除。
 
 回退順序為 active → previous → 保留原文，沒有包內 baseline。成功後 6 小時再檢查；失敗依 5 分鐘、30 分鐘、2 小時、6 小時退避（之後維持 6 小時）。手動檢查可略過等待，同時要求合併。current 的四欄識別與有效 active 相同時只抓 current，不重抓分類。
 
 worker 先以受保護訊息傳送 identity、整組 digest、currentBytes 與四檔大小；client 逐檔帶 identity 和 digest 取回 base64 raw bytes。每次取檔均比對目前快照鍵，切換或缺檔時放棄載入；收齊後重新驗證整組、identity 與 digest。單檔 32 MiB 編碼約 42.7 MiB，低於 64 MiB 訊息上限；整組位元組上限維持 64 MiB。一文件固定首次解析結果，手動檢查不熱換快照。
+
+## 發布相容與回復
+
+SYP-741 發布仍使用 Web manifest `3.1.0` 和沒有 schemaVersion 或 seriesId 的武器型號索引。外掛核對舊索引與每個型號的 manifest 路徑後，沿用 `/source-data/` 武器傳輸。SYP-742 發布的索引與系列明細若下載或驗證失敗，更新失敗並依既有快照順序回退。仍使用 SYP-741 loader 的外掛可繼續使用正式網站保留的原始武器傳輸。
+
+若需回復網站，使用同一份 Source-Data 提交重新部署已驗證的上一版網站。舊修訂的雜湊 URL 在新版部署後可能回傳 404，應由重新部署恢復舊發布指標與資料。
 
 ## 顯示層（spec2）
 

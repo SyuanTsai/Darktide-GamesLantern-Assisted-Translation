@@ -36,7 +36,7 @@ Use a fresh Chrome profile or a dedicated test browser. In `chrome://extensions`
 
 Before considering an artifact ready for review, verify:
 
-- with network enabled, the extension selects the game version from `/source-data/current.json`, downloads weapons, blessings, and terms from `/source-data/<gameVersion>/`, and loads skills through `/version.json` → `/data/<rev>/manifest.json` → `domains/skills-index.json` and `domains/skills/*.json`. Requests use the fixed host, omit credentials, and reject redirects;
+- with network enabled, the extension selects the game version from `/source-data/current.json`, loads the skills and weapons indexes and detail files through `/version.json` and `/data/<rev>/manifest.json`, and downloads blessings, terms, and weapons from the earlier model-index release through `/source-data/<gameVersion>/`. Verify that the requests use the fixed host, omit credentials, and reject redirects.
 - after a successful download, the verified local snapshot can be reopened while offline;
 - a page with no exact, approved native identity match keeps its original text and does not gain owned translation details;
 - the blessing reference reader, if used, shows the local snapshot version;

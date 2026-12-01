@@ -11,16 +11,22 @@
     currentBytes: 64 * 1024,
     fileBytes: 32 * 1024 * 1024,
     snapshotBytes: 64 * 1024 * 1024,
-    // Allow 32 MiB beyond the retained budget for repeated skill data and transport metadata.
+    // Allow 32 MiB beyond the retained budget for repeated shard data and transport metadata.
     downloadBytes: 96 * 1024 * 1024,
-    // A snapshot can include about 620 skill requests, with up to eight running at once.
+    // A snapshot can include about 670 weapon and skill requests, with up to eight running at once.
     timeoutMs: 90000
   });
   const CURRENT_TIMEOUT_MS = 30000;
-  const SKILLS_MANIFEST_BYTES = 512 * 1024; // Must match the Web MAX_SOURCE_MANIFEST_BYTES.
-  const SKILL_CONCURRENCY = 8;
+  const WEB_MANIFEST_BYTES = 512 * 1024; // Must match the Web MAX_SOURCE_MANIFEST_BYTES.
+  const WEB_WEAPON_FILE_BYTES = 16 * 1024 * 1024; // Must match the Web MAX_DOMAIN_BYTES.
+  const SHARD_CONCURRENCY = 8;
   const SKILLS_INDEX_PATH = 'domains/skills-index.json';
   const SKILL_PATH = /^domains\/skills\/[A-Za-z0-9._-]+\.json$/;
+  const WEAPONS_INDEX_PATH = 'domains/weapons-index.json';
+  const LEGACY_WEAPON_FAMILIES_PATH = 'domains/weapon-families.json';
+  const WEAPON_SHARD_PATH = /^domains\/weapons\/[A-Za-z0-9._-]{1,40}-[a-f0-9]{16}\.json$/;
+  const WEAPON_DOMAIN_PATH = /^domains\/(?:weapons\/|weapons(?:-index)?\.json$|weapon-families\.json$)/;
+  const WEAPON_DOMAIN_KINDS = new Set(['weapons-index', 'weapon-family', 'weapons', 'weapon-families']);
   const GAME_VERSION = /^\d+(?:\.\d+){1,3}$/;
   const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const isSha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -222,20 +228,20 @@
     return result;
   }
 
-  function selectSkillsRelease(version, gameVersion) {
+  function selectWebRelease(version, gameVersion) {
     const isGameVersion = value => typeof value === 'string' && GAME_VERSION.test(value);
     if (!isObject(version) || version.schema_version !== 3 || !isGameVersion(version.game_version)
       || !isSha256(version.data_revision) || !Array.isArray(version.game_releases)
       || !version.game_releases.every(row => isObject(row) && isGameVersion(row.game_version))) {
-      fail('skills version.json is invalid');
+      fail('Web version.json is invalid');
     }
     const releases = version.game_releases.filter(row => row.game_version === gameVersion);
-    if (releases.length === 0) fail('skills release pointer is missing for game version ' + gameVersion);
-    if (releases.length !== 1) fail('skills release pointer is ambiguous for game version ' + gameVersion);
+    if (releases.length === 0) fail('Web release pointer is missing for game version ' + gameVersion);
+    if (releases.length !== 1) fail('Web release pointer is ambiguous for game version ' + gameVersion);
     const pointer = releases[0];
-    if (!isSha256(pointer.data_revision) || !isSha256(pointer.manifest_sha256)) fail('skills release pointer hashes are invalid');
+    if (!isSha256(pointer.data_revision) || !isSha256(pointer.manifest_sha256)) fail('Web release pointer hashes are invalid');
     const path = typeof pointer.manifest_path === 'string' && /^\/data\/([0-9a-f]{64})\/manifest\.json$/.exec(pointer.manifest_path);
-    if (!path || path[1] !== pointer.data_revision) fail('skills manifest path is invalid');
+    if (!path || path[1] !== pointer.data_revision) fail('Web manifest path is invalid');
     return pointer;
   }
 
@@ -243,14 +249,15 @@
     if (bytes > LIMITS.snapshotBytes) fail('snapshot exceeds the 64 MiB total byte limit');
   }
 
-  function encodeSkillsDocument(document, retained) {
+  function encodeCategoryDocument(document, category, retained) {
     const encoder = new TextEncoder();
+    const pretty = category === 'skills';
     const chunks = [];
     let pending = '';
     let length = 0;
 
     function checkSize(size) {
-      if (size > LIMITS.fileBytes) fail('skills exceeds the 32 MiB limit');
+      if (size > LIMITS.fileBytes) fail(category + ' exceeds the 32 MiB limit');
       checkRetainedSize(retained + size);
     }
 
@@ -277,18 +284,19 @@
       }
       const keys = array ? null : Object.keys(value);
       const count = array ? value.length : keys.length;
-      const childIndent = indent + '  ';
+      const childIndent = pretty ? indent + '  ' : '';
       append(array ? '[' : '{');
       for (let i = 0; i < count; i++) {
-        append((i === 0 ? '\n' : ',\n') + childIndent);
-        if (!array) append(JSON.stringify(keys[i]) + ': ');
+        if (i > 0) append(',');
+        if (pretty) append('\n' + childIndent);
+        if (!array) append(JSON.stringify(keys[i]) + (pretty ? ': ' : ':'));
         write(value[array ? i : keys[i]], childIndent);
       }
-      if (count > 0) append('\n' + indent);
+      if (pretty && count > 0) append('\n' + indent);
       append(array ? ']' : '}');
     }
 
-    // Match JSON.stringify(document, null, 2) without creating the full string.
+    // Preserve the existing skill bytes and emit weapons in the compact Source-Data format.
     write(document, '');
     append('\n');
     flush();
@@ -301,33 +309,37 @@
     return result;
   }
 
-  async function downloadSkillShards(fetchImpl, current, downloaded, retained, signal, cryptoApi) {
-    const versionBytes = await fetchJsonBytes(fetchImpl, fixedUrl('/version.json'), 'skills version.json', LIMITS.currentBytes, downloaded, signal);
-    const pointer = selectSkillsRelease(decodeJson(versionBytes, 'skills version.json'), current.gameVersion);
-    const manifestBytes = await fetchJsonBytes(fetchImpl, fixedUrl(pointer.manifest_path), 'skills manifest', SKILLS_MANIFEST_BYTES, downloaded, signal);
-    if (await sha256(manifestBytes, cryptoApi) !== pointer.manifest_sha256) fail('skills manifest SHA-256 mismatch');
-    const manifest = decodeJson(manifestBytes, 'skills manifest');
-    if (!isObject(manifest) || manifest.schemaVersion !== '3.1.0') fail('skills manifest schemaVersion must be 3.1.0');
-    if (manifest.gameVersion !== current.gameVersion) fail('skills manifest gameVersion mismatch');
+  async function downloadWebRelease(fetchImpl, current, downloaded, signal, cryptoApi) {
+    const versionBytes = await fetchJsonBytes(fetchImpl, fixedUrl('/version.json'), 'Web version.json', LIMITS.currentBytes, downloaded, signal);
+    const pointer = selectWebRelease(decodeJson(versionBytes, 'Web version.json'), current.gameVersion);
+    const manifestBytes = await fetchJsonBytes(fetchImpl, fixedUrl(pointer.manifest_path), 'Web manifest', WEB_MANIFEST_BYTES, downloaded, signal);
+    if (await sha256(manifestBytes, cryptoApi) !== pointer.manifest_sha256) fail('Web manifest SHA-256 mismatch');
+    const manifest = decodeJson(manifestBytes, 'Web manifest');
+    if (!isObject(manifest) || manifest.schemaVersion !== '3.1.0') fail('Web manifest schemaVersion must be 3.1.0');
+    if (manifest.gameVersion !== current.gameVersion) fail('Web manifest gameVersion mismatch');
     const { dataRevision, ...manifestFields } = manifest;
-    if (dataRevision !== pointer.data_revision) fail('skills manifest dataRevision mismatch');
+    if (dataRevision !== pointer.data_revision) fail('Web manifest dataRevision mismatch');
     const encode = doc => new TextEncoder().encode(JSON.stringify(doc, null, 2) + '\n');
-    if (await sha256(encode(manifestFields), cryptoApi) !== dataRevision) fail('skills manifest dataRevision hash mismatch');
+    if (await sha256(encode(manifestFields), cryptoApi) !== dataRevision) fail('Web manifest dataRevision hash mismatch');
     if (!isObject(manifest.source) || !Array.isArray(manifest.files)
-      || !manifest.files.every(row => isObject(row) && typeof row.kind === 'string')) fail('skills manifest files or source are invalid');
+      || !manifest.files.every(row => isObject(row) && typeof row.kind === 'string')) fail('Web manifest files or source are invalid');
 
-    const indexes = manifest.files.filter(row => row.kind === 'skills-index');
-    if (indexes.length !== 1 || indexes[0].path !== SKILLS_INDEX_PATH) {
-      fail('skills manifest must contain exactly one skills-index row at ' + SKILLS_INDEX_PATH);
-    }
     const base = '/data/' + dataRevision + '/';
-    async function downloadFile(row, label) {
-      if (!Number.isSafeInteger(row.sizeBytes) || row.sizeBytes < 1 || row.sizeBytes > LIMITS.fileBytes
+    async function downloadFile(row, label, maxBytes = LIMITS.fileBytes) {
+      if (!Number.isSafeInteger(row.sizeBytes) || row.sizeBytes < 1 || row.sizeBytes > maxBytes
         || !isSha256(row.sha256)) fail(label + ' manifest size or SHA-256 is invalid');
       const bytes = await fetchJsonBytes(fetchImpl, fixedUrl(base + row.path), label, row.sizeBytes, downloaded, signal);
       if (bytes.length !== row.sizeBytes) fail(label + ' size mismatch');
       if (await sha256(bytes, cryptoApi) !== row.sha256) fail(label + ' SHA-256 mismatch');
       return decodeJson(bytes, label);
+    }
+    return { manifest, downloadFile };
+  }
+
+  async function downloadSkillShards({ manifest, downloadFile }, current, retained) {
+    const indexes = manifest.files.filter(row => row.kind === 'skills-index');
+    if (indexes.length !== 1 || indexes[0].path !== SKILLS_INDEX_PATH) {
+      fail('skills manifest must contain exactly one skills-index row at ' + SKILLS_INDEX_PATH);
     }
     const index = await downloadFile(indexes[0], 'skills index');
     if (!isObject(index) || index.gameVersion !== current.gameVersion || index.category !== 'skills-index'
@@ -376,8 +388,120 @@
         items[position] = item;
       }
     }
-    await Promise.all(Array.from({ length: Math.min(SKILL_CONCURRENCY, items.length) }, downloadShards));
-    return encodeSkillsDocument({ ...topLevelFields, items }, retained);
+    await Promise.all(Array.from({ length: Math.min(SHARD_CONCURRENCY, items.length) }, downloadShards));
+    return encodeCategoryDocument({ ...topLevelFields, items }, 'skills', retained);
+  }
+
+  function readWeaponRows(manifest) {
+    let indexRow;
+    let hasLegacyClassification = false;
+    const rows = new Map();
+    for (const row of manifest.files) {
+      const { kind, path, dependencies } = row;
+      const noDependencies = Array.isArray(dependencies) && dependencies.length === 0;
+      if (kind === 'weapons-index' && path === WEAPONS_INDEX_PATH && noDependencies && !indexRow) {
+        indexRow = row;
+      } else if (kind === 'weapon-family' && typeof path === 'string' && WEAPON_SHARD_PATH.test(path)
+          && noDependencies && !rows.has(path)) {
+        rows.set(path, row);
+      } else if (kind === 'weapon-families' && path === LEGACY_WEAPON_FAMILIES_PATH && noDependencies && !hasLegacyClassification) {
+        hasLegacyClassification = true;
+      } else if (WEAPON_DOMAIN_KINDS.has(kind) || (typeof path === 'string' && WEAPON_DOMAIN_PATH.test(path))) {
+        fail('weapon manifest has an invalid or duplicate domain descriptor: ' + path);
+      }
+    }
+    if (!indexRow) fail('weapon manifest must contain one weapons-index row');
+    return { indexRow, rows, hasLegacyClassification };
+  }
+
+  async function readWeaponIndex(release, current, cryptoApi) {
+    const { indexRow, rows, hasLegacyClassification } = readWeaponRows(release.manifest);
+    const index = await release.downloadFile(indexRow, 'weapons index', WEB_WEAPON_FILE_BYTES);
+    if (!isObject(index) || index.category !== 'weapons-index' || index.gameVersion !== current.gameVersion
+      || !Array.isArray(index.items)) fail('weapons index identity or layout is invalid');
+    const legacy = !Object.hasOwn(index, 'schemaVersion') && !Object.hasOwn(index, 'families');
+    if (!legacy && (index.schemaVersion !== '1.0.0' || !isObject(index.families) || hasLegacyClassification || !index.items.length)) {
+      fail('weapons index identity or layout is invalid');
+    }
+
+    const ids = new Set();
+    const models = new Map();
+    const byPath = new Map();
+    const groupPaths = new Map();
+    for (const [position, entry] of index.items.entries()) {
+      if (!isObject(entry) || typeof entry.id !== 'string' || !entry.id.startsWith('darktide:weapon:')
+        || typeof entry.family !== 'string' || !entry.family || typeof entry.mark !== 'string' || !entry.mark
+        || !isObject(entry.name)) fail('weapons index has an invalid mark descriptor');
+      const { id, family, mark, seriesId, path } = entry;
+      if (ids.has(id)) fail('weapons index has a duplicate id: ' + id);
+      ids.add(id);
+      if (!rows.has(path)) fail('weapons index has an invalid or missing shard path: ' + path);
+      const group = legacy ? family : family.replace(/_p\d+$/, '');
+      if (legacy ? Object.hasOwn(entry, 'seriesId') : !group || seriesId !== group) fail('weapons index identity or layout is invalid');
+
+      if (!models.has(family)) models.set(family, new Set());
+      const marks = models.get(family);
+      if (marks.has(mark)) fail('weapons index has a duplicate model mark: ' + family + '/' + mark);
+      marks.add(mark);
+
+      if (groupPaths.has(group) && groupPaths.get(group) !== path) {
+        fail('weapons index has multiple shard paths for ' + group);
+      }
+      if (!byPath.has(path)) {
+        groupPaths.set(group, path);
+        byPath.set(path, { row: rows.get(path), group, entries: new Map() });
+      }
+      const shard = byPath.get(path);
+      if (shard.group !== group) fail('weapons index shares a path between weapon groups: ' + path);
+      shard.entries.set(id, { entry, position });
+    }
+    if (byPath.size !== rows.size) fail('weapons index has an unreferenced shard');
+    if (!legacy && Object.keys(index.families).some(family => !models.has(family))) {
+      fail('weapons index has classification for an unknown model');
+    }
+    const encoder = new TextEncoder();
+    for (const [group, path] of groupPaths) {
+      const prefix = group.replace(/[^A-Za-z0-9._-]/gu, '_').slice(0, 40);
+      const suffix = (await sha256(encoder.encode(group), cryptoApi)).slice(0, 16);
+      if (path !== 'domains/weapons/' + prefix + '-' + suffix + '.json') fail('weapons index has a non-canonical shard path: ' + path);
+    }
+    return { legacy, shards: [...byPath.values()], itemCount: index.items.length };
+  }
+
+  async function downloadWeaponSeries(release, current, retained, cryptoApi, downloadLegacy) {
+    const { legacy, shards, itemCount } = await readWeaponIndex(release, current, cryptoApi);
+    if (legacy) return downloadLegacy();
+
+    const items = new Array(itemCount);
+    let firstDocument;
+    let next = 0;
+    async function downloadShards() {
+      while (next < shards.length) {
+        const position = next++;
+        const { row, group, entries } = shards[position];
+        const label = 'weapon series ' + row.path;
+        const shard = await release.downloadFile(row, label, WEB_WEAPON_FILE_BYTES);
+        if (!isObject(shard) || shard.seriesId !== group || !Array.isArray(shard.items) || shard.items.length !== entries.size) {
+          fail(label + ' mark coverage mismatch');
+        }
+        const { seriesId, ...document } = shard;
+        contract.validateCategoryDocument(document, { category: 'weapons', current });
+        for (const item of document.items) {
+          const indexed = entries.get(item.id);
+          if (!indexed) fail(label + ' mark coverage mismatch');
+          const { entry, position: itemPosition } = indexed;
+          if (item.values.family !== entry.family || item.values.mark !== entry.mark
+              || Object.keys(entry.name).length !== Object.keys(item.name).length
+              || Object.entries(item.name).some(([key, value]) => !Object.hasOwn(entry.name, key) || entry.name[key] !== value)) {
+            fail(label + ' mark mismatch: ' + item.id);
+          }
+          items[itemPosition] = item;
+        }
+        if (position === 0) firstDocument = document;
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(SHARD_CONCURRENCY, shards.length) }, downloadShards));
+    return encodeCategoryDocument({ ...firstDocument, items }, 'weapons', retained);
   }
 
   function withDeadline(externalSignal, operation, timeoutMs = LIMITS.timeoutMs) {
@@ -453,14 +577,17 @@
     return withDeadline(signal, async internalSignal => {
       const downloaded = { value: 0, limit: LIMITS.downloadBytes };
       let retained = copiedCurrent.byteLength;
+      const release = await downloadWebRelease(fetchImpl, current, downloaded, internalSignal, cryptoApi);
       const files = {};
-      for (const k of CATEGORIES) {
-        const bytes = k === 'skills'
-          ? await downloadSkillShards(fetchImpl, current, downloaded, retained, internalSignal, cryptoApi)
-          : await downloadCategory(fetchImpl, current, k, downloaded, internalSignal, cryptoApi);
+      for (const category of CATEGORIES) {
+        const downloadRaw = () => downloadCategory(fetchImpl, current, category, downloaded, internalSignal, cryptoApi);
+        let bytes;
+        if (category === 'skills') bytes = await downloadSkillShards(release, current, retained);
+        else if (category === 'weapons') bytes = await downloadWeaponSeries(release, current, retained, cryptoApi, downloadRaw);
+        else bytes = await downloadRaw();
         retained += bytes.byteLength;
         checkRetainedSize(retained);
-        files[k] = bytes;
+        files[category] = bytes;
       }
       return inspectRaw({ currentBytes: copiedCurrent, files, cryptoApi });
     });

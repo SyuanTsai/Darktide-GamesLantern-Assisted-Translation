@@ -8,9 +8,9 @@ function detailHtml(data) {
 }
 function source(file) { return fs.readFileSync(path.join(__dirname, '../../extension/shared', file), 'utf8'); }
 function snapshotRoutes(data) {
-  const { routes } = skillTransport(data);
+  const { routes } = skillTransport(data, { weaponLayout: 'series' });
   routes['/source-data/current.json'] = { body: JSON.stringify(data.current) };
-  for (const category of ['weapons', 'blessings', 'terms']) {
+  for (const category of ['blessings', 'terms']) {
     routes[`/source-data/${data.current.gameVersion}/${category}.json`] = { body: JSON.stringify(data[category]) };
   }
   return routes;

@@ -38,18 +38,21 @@ test('UnitT20_拒絕過期generation且不改active', async () => {
   assert.equal(await store.recordCheckSuccess({ checkToken: old, successAt: 1 }), false);
   assert.equal(db().maps.get('staging').size, 0); store.close();
 });
+// A full legacy fixture download includes one request for the authenticated weapon index.
+const LEGACY_DOWNLOAD_REQUESTS = 12;
+
 // Scenario: pointer identity is unchanged, then a new version is published. Purpose: skip files and preserve atomic previous.
 test('InterT30_相同識別只抓current不同識別啟用整組', async () => {
   const { store, db } = setup(); const data = fixture('1.14'); const server = await localSource(data); let now = 100;
   const coordinator = createUpdateCoordinator({ store, fetchImpl: server.fetchImpl, cryptoApi: webcrypto, clock: () => now });
   try {
-    assert.equal((await coordinator.getSnapshot()).updateStatus, 'updated'); assert.equal(server.requests.length, 11);
-    assert.equal((await coordinator.getSnapshot()).updateStatus, 'not-due'); assert.equal(server.requests.length, 11);
+    assert.equal((await coordinator.getSnapshot()).updateStatus, 'updated'); assert.equal(server.requests.length, LEGACY_DOWNLOAD_REQUESTS);
+    assert.equal((await coordinator.getSnapshot()).updateStatus, 'not-due'); assert.equal(server.requests.length, LEGACY_DOWNLOAD_REQUESTS);
     now += SUCCESS_INTERVAL_MS;
-    assert.equal((await coordinator.getSnapshot()).updateStatus, 'unchanged'); assert.equal(server.requests.length, 12);
+    assert.equal((await coordinator.getSnapshot()).updateStatus, 'unchanged'); assert.equal(server.requests.length, LEGACY_DOWNLOAD_REQUESTS + 1);
     Object.assign(data, fixture('1.15'));
     assert.equal((await coordinator.getSnapshot({ manual: true })).snapshot.identity.gameVersion, '1.15');
-    assert.equal(server.requests.length, 23); assert.equal(db().maps.get('snapshots').size, 2);
+    assert.equal(server.requests.length, 2 * LEGACY_DOWNLOAD_REQUESTS + 1); assert.equal(db().maps.get('snapshots').size, 2);
     assert.equal(SUCCESS_INTERVAL_MS, 6 * 60 * 60 * 1000);
   } finally { await server.close(); store.close(); }
 });
@@ -83,7 +86,7 @@ test('InterT60_合併inflight且inactive不抓取', async () => {
   try {
     assert.equal((await coordinator.getSnapshot({ active: false })).source, 'original'); assert.equal(server.requests.length, 0);
     const results = await Promise.all([coordinator.getSnapshot(), coordinator.getSnapshot({ manual: true }), coordinator.getSnapshot()]);
-    assert.ok(results.every(x => x.status === 'ready')); assert.equal(server.requests.length, 11); assert.equal(coordinator.inFlightCount(), 0);
+    assert.ok(results.every(x => x.status === 'ready')); assert.equal(server.requests.length, LEGACY_DOWNLOAD_REQUESTS); assert.equal(coordinator.inFlightCount(), 0);
   } finally { await server.close(); store.close(); }
 });
 // Scenario: activation transaction aborts after staging. Purpose: active/previous pointers and bytes stay atomic.
@@ -119,28 +122,37 @@ test('InterT90_同版sourceCommit與textBatch改變會重新下載', async () =>
   const { store } = setup(); const data = fixture('1.14'); const server = await localSource(data);
   const coordinator = createUpdateCoordinator({ store, fetchImpl: server.fetchImpl, cryptoApi: webcrypto });
   try {
-    await coordinator.getSnapshot(); let expected = 11;
+    await coordinator.getSnapshot(); let expected = LEGACY_DOWNLOAD_REQUESTS;
     for (const [field, value] of [['sourceCommit', 'a'.repeat(40)], ['textBatch', 'next-batch']]) {
       for (const document of Object.values(data)) document[field] = value;
-      const result = await coordinator.getSnapshot({ manual: true }); expected += 11;
+      const result = await coordinator.getSnapshot({ manual: true }); expected += LEGACY_DOWNLOAD_REQUESTS;
       assert.equal(result.updateStatus, 'updated'); assert.equal(result.identity[field], value); assert.equal(server.requests.length, expected);
     }
   } finally { await server.close(); store.close(); }
 });
 
-// Scenario: a new version fails on its second shard, then an unchanged active identity is checked. Purpose: retain active and avoid downloading parts again.
-test('InterT55_分片失敗保留active且相同識別只抓current', async () => {
-  const { store } = setup(); await commit(store, '1.14');
-  const data = fixture('1.15');
-  data.skills.items.push({ ...data.skills.items[0], id: data.skills.items[0].id + '_second' });
-  const t = skillTransport(data); t.routes[t.shardPaths[1]] = { status: 404 };
-  const server = await localSource(data, { routes:t.routes });
-  const coordinator = createUpdateCoordinator({ store, fetchImpl:server.fetchImpl, cryptoApi:webcrypto });
-  try {
-    const failed = await coordinator.getSnapshot({ manual:true }); assert.equal(failed.source, 'active'); assert.equal(failed.identity.gameVersion, '1.14');
-    assert.ok(server.requests.some(x => x.url.endsWith(t.shardPaths[1])));
-    Object.assign(data, fixture('1.14')); server.requests.length = 0;
-    assert.equal((await coordinator.getSnapshot({ manual:true })).updateStatus, 'unchanged');
-    assert.equal(server.requests.length, 1); assert.ok(server.requests[0].url.endsWith('/current.json'));
-  } finally { await server.close(); store.close(); }
+// Scenario: a new version fails to download a skill or weapon shard, then the unchanged active identity is checked.
+// Purpose: retain the previous active data and skip re-downloading parts for the same identity.
+test('InterT55_技能或武器分片失敗保留active且相同識別只抓current', async () => {
+  for (const weaponLayout of ['model', 'series']) {
+    const { store } = setup(); await commit(store, '1.14');
+    const data = fixture('1.15');
+    data.skills.items.push({ ...data.skills.items[0], id: data.skills.items[0].id + '_second' });
+    const { routes, shardPaths } = skillTransport(data, { weaponLayout });
+    const failedPath = weaponLayout === 'series' ? Object.keys(routes).find(path => path.includes('/domains/weapons/')) : shardPaths[1];
+    routes[failedPath] = { status: 404 };
+    const server = await localSource(data, { routes });
+    const coordinator = createUpdateCoordinator({ store, fetchImpl: server.fetchImpl, cryptoApi: webcrypto });
+    try {
+      const failed = await coordinator.getSnapshot({ manual: true });
+      assert.equal(failed.updateStatus, 'failed');
+      assert.equal(failed.source, 'active');
+      assert.equal(failed.identity.gameVersion, '1.14');
+      assert.ok(server.requests.some(({ url }) => url.endsWith(failedPath)));
+      assert.ok(!server.requests.some(({ url }) => /\/source-data\/[^/]+\/weapons/.test(url)));
+      Object.assign(data, fixture('1.14')); server.requests.length = 0;
+      assert.equal((await coordinator.getSnapshot({ manual: true })).updateStatus, 'unchanged');
+      assert.deepEqual(server.requests.map(({ url }) => new URL(url).pathname), ['/source-data/current.json']);
+    } finally { await server.close(); store.close(); }
+  }
 });
