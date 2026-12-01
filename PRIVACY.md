@@ -12,13 +12,13 @@
 
 ## 網路連線
 
-外掛只從固定 HTTPS 資料站 `https://darktide.tw-syuan.com` 讀取公開 JSON：`/version.json`、版本指向的 manifest，以及 manifest 指定的四個核心資料域。依快取、驗證狀態或使用者觸發的更新檢查，可能重新請求這些檔案。請求使用 GET、沒有 request body、略過登入憑證（`credentials: omit`）並拒絕重新導向。外掛會核對來源、回應格式、檔案大小及固定雜湊；回應只作資料使用，不作程式碼執行。
+外掛只從固定 HTTPS 資料站 `https://darktide.tw-syuan.com` 讀取公開資料。`/source-data/current.json` 選定遊戲版本；武器、祝福及術語從 `/source-data/<gameVersion>/` 下載。技能依序讀取 `/version.json`、`/data/<rev>/manifest.json`，以及該 revision 下的 `domains/skills-index.json` 和 `domains/skills/*.json`。依快取、驗證狀態或使用者觸發的更新檢查，可能重新請求這些檔案。請求使用 GET、沒有 request body、略過登入憑證（`credentials: omit`）並拒絕重新導向。外掛會核對來源、回應格式、檔案大小及 manifest 所列雜湊。下載內容只供本機資料比對及顯示。
 
 GamesLantern 頁面本身仍由瀏覽器直接載入，並可能依該網站自己的設計請求圖片或其他資源；這些網站連線不由外掛資料載入器管理。資料站會收到一般 HTTP 連線中繼資料，例如 IP 位址、時間、瀏覽器請求標頭與所請求的公開 URL。GamesLantern 也可能依使用者直接瀏覽網站的方式收到該網站自己的連線資訊。各站的伺服器記錄與保存方式依各站政策處理。
 
 ## 本機儲存與保留
 
-外掛封裝內含一份已固定雜湊的 W15 公開資料基線，作為本機驗證及離線回復來源。下載並驗證的公開資料快照可存於瀏覽器 IndexedDB，供目前版本、前一個已驗證版本與更新檢查使用；外掛不使用 Chrome Sync、Chrome local storage 或網站帳號來保存這些資料。頁面文字與使用者輸入不寫入 IndexedDB。啟用／停用意圖只在目前文件的記憶體中維持，不建立跨頁個人偏好檔。
+離線時，外掛可使用已下載並驗證的公開資料快照。快照存於瀏覽器 IndexedDB，供目前版本、前一個已驗證版本與更新檢查使用。外掛不使用 Chrome Sync、Chrome local storage 或網站帳號來保存這些資料。頁面文字與使用者輸入不寫入 IndexedDB。啟用／停用意圖只在目前文件的記憶體中維持，不建立跨頁個人偏好檔。
 
 瀏覽器會管理擴充功能 IndexedDB 的可用空間及生命週期。使用者可在頁面控制列切回原文或停用，也可在 Chrome 擴充功能管理頁停用或移除外掛。移除後的本機資料清理由瀏覽器管理。
 
@@ -44,13 +44,13 @@ The page path and native page values are handled in the browser by the extension
 
 ## Network requests
 
-The extension reads public JSON only from the fixed HTTPS data site `https://darktide.tw-syuan.com`: `/version.json`, the manifest selected by that version file, and the four core data domains declared by the manifest. Depending on cache and verification state or a user-triggered update check, it may request these files again. Requests use GET with no request body, omit login credentials (`credentials: omit`), and reject redirects. The extension verifies the origin, response format, file size, and fixed hashes; responses are treated as data, never executable code.
+The extension reads public JSON only from the fixed HTTPS data site `https://darktide.tw-syuan.com`. `/source-data/current.json` selects the game version, and weapons, blessings, and terms are downloaded from `/source-data/<gameVersion>/`. For skills, the extension reads `https://darktide.tw-syuan.com/version.json`, follows the selected release to `/data/<rev>/manifest.json`, then downloads `domains/skills-index.json` and `domains/skills/*.json` under that revision. Depending on cache and verification state or a user-triggered update check, it may request these files again. Requests use GET with no request body, omit login credentials (`credentials: omit`), and reject redirects. The extension verifies the origin, response format, file sizes, and manifest-listed hashes. It uses responses as data for local matching and display.
 
 The browser loads GamesLantern pages directly. That site may request images or other resources according to its own design; those requests are not made by the extension's data loader. The data site receives ordinary HTTP connection metadata such as an IP address, request time, browser headers, and the public URL requested. GamesLantern may receive its own connection information when a user visits its site directly. Each site controls its own server logs and retention under its policies.
 
 ## Local storage and retention
 
-The extension package includes a W15 public-data baseline with fixed hashes for local verification and offline recovery. Downloaded, verified public snapshots may be stored in browser IndexedDB for the active version, the previous verified version, and update checks. The extension does not use Chrome Sync, Chrome local storage, or a website account for these snapshots. Page text and user input are not written to IndexedDB. The enabled or disabled intent is kept in memory for the current document and is not saved as a cross-page preference profile.
+The extension can work offline with public data snapshots it previously downloaded, verified, and saved in its IndexedDB. It uses IndexedDB for the active version, the previous verified version, and update checks. The extension does not use Chrome Sync, Chrome local storage, or a website account for these snapshots. Page text and user input are not written to IndexedDB. The enabled or disabled intent is kept in memory for the current document and is not saved as a cross-page preference profile.
 
 The browser manages the storage quota and lifecycle for extension IndexedDB. Users can restore the original text or disable the extension using the page controls, or disable or remove it in Chrome's extension manager. The browser manages local-data cleanup after removal.
 

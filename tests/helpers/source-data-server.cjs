@@ -2,14 +2,54 @@ const http = require('node:http');
 const { createHash } = require('node:crypto');
 const { fixture } = require('./source-data-fixture.cjs');
 const ORIGIN = 'https://darktide.tw-syuan.com';
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+
+const encode = doc => JSON.stringify(doc, null, 2) + '\n';
+
+function skillTransport(data = fixture(), { editIndex, editShard, editManifest, editVersion, serializeShard = encode } = {}) {
+  const { items, ...fields } = data.skills;
+  const { gameVersion, schemaVersion } = fields;
+  const indexPath = 'domains/skills-index.json';
+  const payloads = {};
+  const index = { gameVersion, category: 'skills-index', schemaVersion, items: items.map((item, i) => {
+    const path = 'domains/skills/skill-' + i.toString(16).padStart(16, '0') + '.json';
+    const shard = { ...fields, items: [structuredClone(item)] };
+    editShard?.(shard, i);
+    payloads[path] = serializeShard(shard);
+    const { id, key, name, official, explanation, values } = item;
+    return { id, key, name, official, explanation, values, path };
+  }) };
+  editIndex?.(index);
+  payloads[indexPath] = encode(index);
+  const files = Object.entries(payloads).reverse().map(([path, body]) => ({
+    kind: path === indexPath ? 'skills-index' : 'skill', path, sizeBytes: Buffer.byteLength(body), sha256: hash(body), dependencies: []
+  }));
+  const manifest = { schemaVersion: '3.1.0', gameVersion, source: {}, files };
+  editManifest?.(manifest);
+  manifest.dataRevision ??= hash(encode(manifest));
+  const base = '/data/' + manifest.dataRevision + '/';
+  const manifestPath = base + 'manifest.json';
+  const manifestBody = encode(manifest);
+  const version = { schema_version: 3, game_version: gameVersion, data_revision: manifest.dataRevision, game_releases: [{
+    game_version: gameVersion, data_revision: manifest.dataRevision, manifest_path: manifestPath, manifest_sha256: hash(manifestBody)
+  }] };
+  editVersion?.(version);
+  const routes = Object.fromEntries(Object.entries(payloads).map(([path, body]) => [base + path, { body }]));
+  routes[manifestPath] = { body: manifestBody };
+  routes['/version.json'] = { body: encode(version) };
+  return { routes, manifestPath, shardPaths: Object.keys(payloads).filter(path => path !== indexPath).map(path => base + path) };
+}
+
 async function localSource(data = fixture(), options = {}) {
   const requests = [];
+  let webRoutes;
   const server = http.createServer((req, res) => {
     const filename = req.url.split('/').pop();
     const name = filename.replace('.json', '');
-    const route = options.routes && options.routes[filename];
+    if (req.url === '/version.json') webRoutes = skillTransport(data).routes;
+    const route = options.routes?.[req.url] ?? options.routes?.[filename] ?? webRoutes?.[req.url];
     if (route) { res.writeHead(route.status || 200, { 'content-type': route.mime || (filename.endsWith('.bin') ? 'application/octet-stream' : 'application/json; charset=utf-8'), ...(route.headers || {}) }); res.end(route.body); return; }
-    if (filename.endsWith('.manifest.json') || filename.endsWith('.bin')) { res.writeHead(404); res.end(); return; }
+    if (!req.url.startsWith('/source-data/') || name === 'skills' || filename.endsWith('.manifest.json') || filename.endsWith('.bin')) { res.writeHead(404); res.end(); return; }
     const body = options.body ? options.body(name) : JSON.stringify(data[name]);
     res.writeHead(options.status || 200, { 'content-type': options.mime || 'application/json; charset=utf-8',
       'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, HEAD',
@@ -30,10 +70,9 @@ function raw(data = fixture()) {
   const encode = x => new TextEncoder().encode(JSON.stringify(x));
   return { currentBytes: encode(data.current), files: Object.fromEntries(['skills', 'weapons', 'blessings', 'terms'].map(k => [k, encode(data[k])])) };
 }
-function transport(data = fixture(), category = 'skills', sharded = false) {
+function transport(data = fixture(), category = 'weapons', sharded = false) {
   let bytes = Buffer.from(JSON.stringify(data[category]));
   if (sharded) bytes = Buffer.concat([bytes, Buffer.alloc(20 * 1024 * 1024 + 1 - bytes.length, 32)]);
-  const hash = b => createHash('sha256').update(b).digest('hex');
   const chunks = sharded ? [bytes.subarray(0, 20 * 1024 * 1024), bytes.subarray(20 * 1024 * 1024)] : [bytes];
   let offset = 0; const routes = {};
   const parts = chunks.map((chunk, i) => {
@@ -46,4 +85,4 @@ function transport(data = fixture(), category = 'skills', sharded = false) {
   routes[category + '.manifest.json'] = { body: JSON.stringify(manifest) };
   return { routes, manifest, bytes };
 }
-module.exports = { localSource, raw, transport, ORIGIN };
+module.exports = { localSource, raw, transport, skillTransport, ORIGIN };

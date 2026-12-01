@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { version } = require('../../package.json');
 
 const PRODUCTION_ORIGIN = 'https://darktide.tw-syuan.com';
 const PREVIEW_ORIGIN = 'https://darktide-zh-tw-preview.syuan-tsai.workers.dev';
@@ -85,7 +86,7 @@ function buildDevExtension(options = {}) {
     const manifest = {
       manifest_version: 3,
       name: 'DarkTide Shared Snapshot W10 DEV',
-      version: '0.1.0',
+      version,
       description: 'Private W10 shared-snapshot integration build.',
       permissions: [],
       host_permissions: [selectedOrigin + '/*'],
