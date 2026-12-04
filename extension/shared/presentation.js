@@ -92,7 +92,7 @@
     return [...groups.values()];
   }
 
-  function matchesSkillObservation(model, observation) {
+  function matchesLegacySkillObservation(model, observation) {
     if (!model || !observation
       || !['gameslantern-ability-card-v1', 'gameslantern-ability-detail-v1'].includes(observation.structure)) return false;
     const strong = identity.matchAlias(model.aliases, observation);
@@ -101,7 +101,17 @@
       && visibleText(observation.name) === visibleText(model.nativeName)
       && (visibleText(observation.description) === visibleText(model.nativeDescription)
         || (/[{}]/.test(model.nativeDescription) && model.descriptionResolution?.status === 'resolved'
+          && model.descriptionResolution.english.params.every(parameter => parameter.kind !== 'name')
           && visibleText(observation.description) === visibleText(model.descriptionResolution.english.text)));
+  }
+
+  function matchesSkillObservation(model, observation) {
+    if (matchesLegacySkillObservation(model, observation)) return true;
+    if (!model || !observation || !['gameslantern-ability-card-v1', 'gameslantern-ability-detail-v1'].includes(observation.structure)) return false;
+    // A conflicting authoritative alias still fails closed.
+    if (identity.matchAlias(model.aliases, observation) === false) return false;
+    return visibleText(observation.name) === visibleText(model.nativeName)
+      && view.matchesResolvedSkillDescription(model.descriptionResolution, observation.description);
   }
 
   function matchesBlessingObservation(model, observation) {
@@ -155,7 +165,8 @@
   }
 
   return Object.freeze({ buildSkillViewModels, buildBlessingViewModels, buildWeaponFamilyViewModels,
-    matchesSkillObservation, matchesBlessingObservation, matchesWeaponObservation, findMatchingModels, visibleText,
+    matchesSkillObservation, matchesLegacySkillObservation, matchesBlessingObservation, matchesWeaponObservation, findMatchingModels, visibleText,
+    matchesParameterDisplay: view.matchesParameterDisplay,
     locateErratum: view.locateErratum, projectWeaponCurves: view.projectWeaponCurves,
     projectWeaponAttackCombos: view.projectWeaponAttackCombos });
 });
