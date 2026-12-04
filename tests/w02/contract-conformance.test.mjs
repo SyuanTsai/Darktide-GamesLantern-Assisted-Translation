@@ -67,7 +67,7 @@ test('UnitT00_ValidatesPinnedOwnerContractsWithoutGrantingRuntimeOrPublication',
   assert.equal(result.valid, true);
   assert.equal(result.publicationEligible, false);
   assert.equal(result.runtimeIntegration, false);
-  assert.equal(result.packageVersion, '0.2.35');
+  assert.equal(result.packageVersion, '0.2.36');
   assert.equal(result.source.valid, true);
   assert.equal(result.source.publicationEligible, false);
   assert.equal(result.source.recordCount, 32);

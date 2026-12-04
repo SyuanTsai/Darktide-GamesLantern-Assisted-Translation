@@ -144,7 +144,17 @@ function createDocument(href = 'https://darktide.gameslantern.com/abilities/walk
   return document;
 }
 
-// Deliberately narrow parser for trusted fixtures only: no scripts, entities or HTML recovery.
+// Deliberately narrow parser for trusted fixtures only; no HTML error recovery.
+function decodeEntities(text) {
+  const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, key) => {
+    if (key[0] !== '#') {
+      if (!Object.hasOwn(named, key)) throw new Error('unsupported fixture entity: ' + entity);
+      return named[key];
+    }
+    return String.fromCodePoint(key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1)));
+  });
+}
 function parseFixture(document, html, parent) {
   const stack = [parent];
   for (const [token] of html.matchAll(/<!--[\s\S]*?-->|<[^>]+>|[^<]+/g)) {
@@ -153,9 +163,9 @@ function parseFixture(document, html, parent) {
     if (token.startsWith('<')) {
       const tag = /^<([a-z0-9-]+)/i.exec(token)?.[1]; if (!tag) throw new Error('unsupported fixture tag');
       const element = document.createElement(tag);
-      for (const [, name, value] of token.slice(tag.length + 1).matchAll(/([^\s=<>]+)="([^"]*)"/g)) element.setAttribute(name, value);
+      for (const [, name, value] of token.slice(tag.length + 1).matchAll(/([^\s=<>]+)="([^"]*)"/g)) element.setAttribute(name, decodeEntities(value));
       stack.at(-1).append(element); if (!['br', 'img', 'input'].includes(tag)) stack.push(element);
-    } else stack.at(-1).append(document.createTextNode(token));
+    } else stack.at(-1).append(document.createTextNode(decodeEntities(token)));
   }
   if (stack.length !== 1) throw new Error('unbalanced fixture');
   return parent;

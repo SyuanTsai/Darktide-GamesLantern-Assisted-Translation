@@ -113,7 +113,7 @@
     }
   }
 
-  function observedParagraphBreaks(element) {
+  function legacyParagraphBreaks(element) {
     const breaks = [];
     function visit(node) {
       for (const child of node.childNodes || []) {
@@ -131,6 +131,30 @@
     return node === breaks[1];
   }
 
+  // Keep the site's BRs and intervening whitespace as actual nodes. A separator
+  // consists of exactly two direct BRs separated/followed only by whitespace.
+  function paragraphLayout(element) {
+    const nodes = [...element.childNodes], groups = [[]], separators = [];
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index];
+      if (node.nodeType !== 1 || node.tagName !== 'BR') { groups.at(-1).push(node); continue; }
+      const separator = [node];
+      while (nodes[index + 1]?.nodeType === 3 && /^\s*$/.test(nodes[index + 1].nodeValue || '')) separator.push(nodes[++index]);
+      const next = nodes[++index];
+      if (!next || next.nodeType !== 1 || next.tagName !== 'BR') return null;
+      separator.push(next);
+      while (nodes[index + 1]?.nodeType === 3 && /^\s*$/.test(nodes[index + 1].nodeValue || '')) separator.push(nodes[++index]);
+      if (separator.some(n => n.nodeType === 1 && n.attributes.length !== 0)) return null;
+      separators.push(separator); groups.push([]);
+    }
+    return { groups, separators };
+  }
+
+  function observedParagraphBreaks(element) {
+    const layout = paragraphLayout(element);
+    return !!layout && layout.groups.length > 1 && layout.groups.every(childNodes => knownInlineDescription({ childNodes }));
+  }
+
   function knownInlineDescription(element) {
     return [...element.childNodes].every(node => node.nodeType === 3 || (
       node.nodeType === 1 && node.tagName === 'SPAN' && node.attributes.length === 1
@@ -141,7 +165,8 @@
   }
 
   function supportedDescription(element) {
-    return observedParagraphBreaks(element) || knownInlineDescription(element);
+    // The established two-BR collector and renderer remain an unchanged pair.
+    return legacyParagraphBreaks(element) || observedParagraphBreaks(element) || knownInlineDescription(element);
   }
 
   // Bind each existing span to the English token at that position. Equal numeric
@@ -158,7 +183,7 @@
       const parameter = english.params[index];
       if (!parameter) continue;
       const span = originalNodes[cursor++];
-      if (!span || span.nodeType !== 1 || span.childNodes[0].nodeValue !== parameter.display) return null;
+      if (!span || span.nodeType !== 1 || !presentationApi.matchesParameterDisplay(parameter, span.childNodes[0].nodeValue)) return null;
       if (!bindings.has(parameter.key)) bindings.set(parameter.key, []);
       bindings.get(parameter.key).push(span);
     }
@@ -171,9 +196,26 @@
       if (!parameter) continue;
       const span = bindings.get(parameter.key)?.shift();
       if (!span) return null;
-      writtenNodes.push(span); writes.push({ node: span.childNodes[0], value: parameter.display });
+      writtenNodes.push(span); writes.push({ node: span.childNodes[0], value: parameter.kind === 'name' ? parameter.display : span.childNodes[0].nodeValue });
     }
     return { element, originalNodes, writtenNodes, writes };
+  }
+
+  function planDescription(element, resolution, document) {
+    if (resolution?.status !== 'resolved') return null;
+    const layout = paragraphLayout(element);
+    if (!layout || layout.groups.length !== resolution.paragraphs.length) return null;
+    const plans = layout.groups.map((childNodes, index) => {
+      // HTML parsing can coalesce the newline after the second BR with the
+      // following literal. Preserve that newline without relaxing the literal.
+      const prefix = index && childNodes[0]?.nodeType === 3 ? /^\r?\n/.exec(childNodes[0].nodeValue)?.[0] || '' : '';
+      const paragraph = resolution.paragraphs[index];
+      const prefixed = plan => ({ ...plan, parts: plan.parts.map((part, i) => i ? part : prefix + part) });
+      return planInlineDescription({ childNodes }, { status: 'resolved', english: prefixed(paragraph.english), chinese: prefixed(paragraph.chinese) }, document);
+    });
+    if (plans.some(plan => !plan)) return null;
+    return { element, originalNodes: [...element.childNodes], writes: plans.flatMap(plan => plan.writes),
+      writtenNodes: plans.flatMap((plan, index) => [...(layout.separators[index - 1] || []), ...plan.writtenNodes]) };
   }
 
   function hasWrittenStructure(change) {
@@ -664,11 +706,12 @@
     function applySkill(slot, model) {
       if (!slot || !model || protectedElement(slot.anchor)
         || !presentationApi.matchesSkillObservation(model, observe(slot))) return null;
-      // Keep the established two-BR renderer unchanged. The new zero-BR path
-      // accepts only a fully resolved model and an exact positional DOM match.
-      const inline = !observedParagraphBreaks(slot.descriptionElement);
+      // Preserve byte-identical output for the established two-BR matches,
+      // including the historic title-only results. New matches use a full plan.
+      const inline = !(legacyParagraphBreaks(slot.descriptionElement)
+        && presentationApi.matchesLegacySkillObservation(model, observe(slot)));
       const descriptionChange = inline
-        ? planInlineDescription(slot.descriptionElement, model.descriptionResolution, document) : null;
+        ? planDescription(slot.descriptionElement, model.descriptionResolution, document) : null;
       if (inline && !descriptionChange) return null;
       const existingDetails = slot.tooltip || slot.detail
         ? slot.anchor.querySelector('[data-w11-owned="details"]')
