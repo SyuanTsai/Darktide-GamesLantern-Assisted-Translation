@@ -10,8 +10,12 @@ const { displayFixture } = require('../helpers/source-data-display.cjs');
 const { createMessageHandler } = require('../../extension/shared/service-worker.js');
 const loader = require('../../extension/shared/loader.js');
 
-async function page({ empty = false, mixed = false, failure = false, delayed = false, pathname = '/abilities' } = {}) {
-  const document = createDocument('https://darktide.gameslantern.com' + pathname);
+async function page({ empty = false, mixed = false, failure = false, delayed = false, pathname = '/abilities', suppliedDocument } = {}) {
+  const document = suppliedDocument || createDocument('https://darktide.gameslantern.com' + pathname);
+  const listeners = new Map();
+  const addEventListener = (name, callback) => { const callbacks = listeners.get(name) || new Set(); callbacks.add(callback); listeners.set(name, callbacks); };
+  const removeEventListener = (name, callback) => listeners.get(name)?.delete(callback);
+  const fire = (name, event) => { for (const callback of listeners.get(name) || []) callback(event); };
   if (!empty && pathname === '/abilities') card({ name:'Example', descriptionHtml:'Complete English description.<br /><br />Second paragraph.' }, document);
   if (mixed) card({ name:'Example', descriptionHtml:'Different description.' }, document);
   let release, requests = 0, manifests = 0;
@@ -33,8 +37,8 @@ async function page({ empty = false, mixed = false, failure = false, delayed = f
     return new Promise(resolve => handler(message, sender, resolve));
   } };
   const entry = startPage({ document, location:document.location, chrome:{ runtime }, crypto:globalThis.crypto,
-    addEventListener:document.defaultView.addEventListener, removeEventListener:document.defaultView.removeEventListener });
-  return { entry, document, snapshot, release, requests:() => requests, manifests:() => manifests,
+    addEventListener, removeEventListener });
+  return { entry, document, snapshot, release, fire, requests:() => requests, manifests:() => manifests,
     text: selector => entry.controls.querySelector(selector).textContent,
     visibleText: () => [...document.querySelectorAll('*')].map(element => element.textContent || '').join('\n'),
     visibleAttributes: () => [...document.querySelectorAll('*')].flatMap(element =>
@@ -82,6 +86,43 @@ test('InterT15_blessingReaderScopeNoteOmitsDataVersionAndSourceIdentity', async 
     assert.doesNotMatch(exposed, forbidden);
   } finally { p.entry.dispose(); }
 });
+
+// Scenario: the first reader preload fails before a persisted pagehide and pageshow.
+// Purpose: a successful retry restores exactly one reader without additional loads.
+test('InterT16_bfcacheRetryRestoresIndependentBlessingReader', async () => {
+  const p = await page({ pathname:'/weapon-blessing-traits', failure:'once', delayed:true });
+  try {
+    p.release(); await p.entry.startPromise; await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(p.requests(), 1);
+    assert.equal(p.document.querySelector('[data-w11-blessing-reader-source]'), null);
+    p.fire('pagehide', { persisted:true }); p.fire('pageshow', { persisted:true });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await p.entry.controller.scan();
+    assert.match(p.text('[data-w11-data-version]'), /1\.13\.4/);
+    assert.equal(p.document.querySelectorAll('[data-w11-blessing-reader-source]').length, 1);
+    const requests = p.requests();
+    p.entry.controls.querySelector('button').fire('click');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(p.document.querySelectorAll('[data-w11-blessing-reader-source]').length, 1);
+    assert.equal(p.requests(), requests);
+  } finally { p.entry.dispose(); }
+});
+
+// Scenario: a valid tooltip is visible while the patch has zero or two selected buttons.
+// Purpose: explain the ambiguous version and leave the entire tooltip native.
+for (const selected of [0, 2]) test(`InterT${17 + selected}_ambiguousPatch${selected}ShowsVersionFailure`, async () => {
+  const s = surface(); const button = s.document.querySelector('button');
+  if (selected === 0) button.classList.remove('bg-primary/20');
+  else { const extra = s.document.createElement('button'); extra.className = 'bg-primary/20'; extra.textContent = 'other'; button.parentElement.append(extra); }
+  const before = s.anchor.outerHTML;
+  const p = await page({ pathname:'/build-editor', suppliedDocument:s.document });
+  try {
+    await p.entry.startPromise;
+    assert.equal(s.anchor.outerHTML, before);
+    assert.match(p.text('[role="status"]'), /無法確認原站選用的遊戲版本/);
+  } finally { p.entry.dispose(); }
+});
+
 // Scenario: one exact card and one unmatched card coexist.
 // Purpose: count actual name/description applications and explain partial original content.
 test('InterT20_panelCountsOnlyAppliedPairsAndReportsUnmatchedCards', async () => {

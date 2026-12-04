@@ -245,7 +245,8 @@
       if (!proof || proof.status !== 'verified' || !proof.identity) {
         if (currentIdentity) stopWithReason('identity-changed');
         else setState('original', proof && proof.reason === 'no-matching-presentation'
-          ? proof.reason : 'unknown-identity', null);
+          ? (dom.selectedPatchLabel(document).status === 'ambiguous' ? 'patch-selection-ambiguous' : proof.reason)
+          : 'unknown-identity', null);
         return;
       }
 

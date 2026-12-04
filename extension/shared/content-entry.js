@@ -392,6 +392,7 @@
         rawClient = clientApi.createW10Client({ runtime: pageRoot.chrome.runtime, location: pageRoot.location });
       }
       lastClientResult = await rawClient.initialize(options);
+      if (lastClientResult?.status === 'ready' && !readerSnapshot) readerLoadAttempted = false;
       renderStatus(currentState);
       return lastClientResult;
     }
