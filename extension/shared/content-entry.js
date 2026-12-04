@@ -173,7 +173,7 @@
   }
 
   function identityText(identity) {
-    return identity.gameVersion + '／' + identity.sourceCommit.slice(0, 7) + '／' + identity.textBatch;
+    return identity.gameVersion;
   }
 
   function stateText(state, lastClientResult) {
@@ -190,7 +190,7 @@
     if (state && state.reason && PATCH_CHANGED_EVIDENCE[state.reason]) return PATCH_CHANGED_EVIDENCE[state.reason];
     if (state && state.status === 'ready' && lastClientResult && lastClientResult.status === 'ready') {
       if (lastClientResult.snapshot?.identity) {
-        return '使用本機資料版本 ' + identityText(lastClientResult.snapshot.identity) + '；只翻譯與資料逐項相符的原文。';
+        return '只翻譯與資料逐項相符的原文。';
       }
       return lastClientResult.statusText || clientApi.getStatusText(lastClientResult);
     }
@@ -306,8 +306,7 @@
           ui.controls.classList.add('w11-extension-controls-with-reader');
           const note = document.createElement('p');
           note.setAttribute('data-w11-blessing-reader-source', '');
-          const versionText = identityText(snapshot.identity);
-          note.textContent = '本機資料版本 ' + versionText + '；獨立閱讀器，未驗證此頁原生祝福或階級適用性。';
+          note.textContent = '獨立閱讀器，未驗證此頁原生祝福或階級適用性。';
           blessingReader.element.insertBefore(note, blessingReader.element.children[1] || null);
         }
         (independent ? ui.controls : (document.body || document.documentElement)).append(blessingReader.element);

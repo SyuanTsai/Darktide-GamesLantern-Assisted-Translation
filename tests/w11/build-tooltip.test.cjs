@@ -10,16 +10,23 @@ const { displayFixture } = require('../helpers/source-data-display.cjs');
 const { createMessageHandler } = require('../../extension/shared/service-worker.js');
 const loader = require('../../extension/shared/loader.js');
 
-async function page({ empty = false, mixed = false, failure = false, delayed = false } = {}) {
-  const document = createDocument('https://darktide.gameslantern.com/abilities');
-  if (!empty) card({ name:'Example', descriptionHtml:'Complete English description.<br /><br />Second paragraph.' }, document);
+async function page({ empty = false, mixed = false, failure = false, delayed = false, pathname = '/abilities' } = {}) {
+  const document = createDocument('https://darktide.gameslantern.com' + pathname);
+  if (!empty && pathname === '/abilities') card({ name:'Example', descriptionHtml:'Complete English description.<br /><br />Second paragraph.' }, document);
   if (mixed) card({ name:'Example', descriptionHtml:'Different description.' }, document);
-  const snapshot = await loader.verifyStoredSnapshot(raw(displayFixture()));
+  let release, requests = 0, manifests = 0;
+  const gate = delayed ? new Promise(resolve => { release = resolve; }) : Promise.resolve();
+  const data = displayFixture();
+  data.current.gameVersion = '1.13.4';
+  data.current.sourceCommit = 'a'.repeat(40); data.current.textBatch = '26101089';
+  for (const key of ['skills', 'weapons', 'blessings', 'terms']) {
+    data[key].gameVersion = '1.13.4'; data[key].sourceCommit = 'a'.repeat(40); data[key].textBatch = '26101089';
+  }
+  data.current.path = 'data/1.13.4'; data.current.versions = ['1.13.4'];
+  const snapshot = await loader.verifyStoredSnapshot(raw(data));
   const result = { status:'ready', source:'active', identity:snapshot.identity, snapshot };
   const handler = createMessageHandler({ runtime:{ id:'test-extension' }, coordinator:{ getSnapshot: async () => result } });
   const sender = { id:'test-extension', origin:document.location.origin, url:document.location.href, frameId:0, tab:{ id:1 } };
-  let release, requests = 0, manifests = 0;
-  const gate = delayed ? new Promise(resolve => { release = resolve; }) : Promise.resolve();
   const runtime = { getManifest() { manifests++; return { version:'7.8.9' }; }, async sendMessage(message) {
     requests++; await gate;
     if (failure && (failure !== 'once' || requests === 1)) return { ok:true, result:{ status:'original', source:'original', snapshot:null, reason:'no-compatible-data' } };
@@ -28,7 +35,10 @@ async function page({ empty = false, mixed = false, failure = false, delayed = f
   const entry = startPage({ document, location:document.location, chrome:{ runtime }, crypto:globalThis.crypto,
     addEventListener:document.defaultView.addEventListener, removeEventListener:document.defaultView.removeEventListener });
   return { entry, document, snapshot, release, requests:() => requests, manifests:() => manifests,
-    text: selector => entry.controls.querySelector(selector).textContent };
+    text: selector => entry.controls.querySelector(selector).textContent,
+    visibleText: () => [...document.querySelectorAll('*')].map(element => element.textContent || '').join('\n'),
+    visibleAttributes: () => [...document.querySelectorAll('*')].flatMap(element =>
+      ['aria-label', 'title'].map(name => element.getAttribute(name) || '')).join('\n') };
 }
 
 // Scenario: an actual runtime supplies a manifest before a delayed verified snapshot.
@@ -40,13 +50,37 @@ test('InterT10_panelShowsManifestDataAndAppliedCountBeforeAndAfterLoad', async (
     assert.equal(p.text('[data-w11-data-version]'), '資料：尚未載入');
     assert.equal(p.text('[data-w11-applied-count]'), '本頁已辨識 0 處');
     p.release(); await p.entry.startPromise;
-    assert.equal(p.text('[data-w11-data-version]'), '資料 9.8.7／0000000／example-batch');
+    assert.equal(p.text('[data-w11-data-version]'), '資料 1.13.4');
     assert.equal(p.text('[data-w11-applied-count]'), '本頁已辨識 1 處');
+    assert.match(p.text('[data-w11-extension-version]'), /v7\.8\.9/);
+    assert.match(p.visibleText(), /1\.13\.4/);
+    const forbidden = /(a{40}|a{7}|26101089|https?:\/\/|未實測|未驗證來源|example-batch)/i;
+    assert.doesNotMatch(p.visibleText(), forbidden, 'visible extension text must not expose source identity or links');
+    assert.doesNotMatch(p.visibleAttributes(), forbidden, 'aria-label and title must not expose source identity or links');
+    assert.equal(p.text('[role="status"]'), '只翻譯與資料逐項相符的原文。');
     assert.equal(p.manifests(), 1); assert.equal(p.requests(), 5);
     await p.entry.controller.setEnabled(false);
     assert.equal(p.text('[data-w11-applied-count]'), '本頁已辨識 0 處');
     assert.equal(p.text('[role="status"]'), '已切回原站內容。');
   } finally { p.release(); p.entry.dispose(); }
+});
+// Scenario: the blessing-traits route receives a pinned local snapshot for its independent reader.
+// Purpose: keep the reader's scope note free of source identity while preserving allowed version fields in the extension panel.
+test('InterT15_blessingReaderScopeNoteOmitsDataVersionAndSourceIdentity', async () => {
+  const p = await page({ pathname:'/weapon-blessing-traits' });
+  try {
+    await p.entry.startPromise;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const note = p.document.querySelector('[data-w11-blessing-reader-source]');
+    assert.ok(note, 'independent blessing reader scope note should render');
+    assert.equal(note.textContent, '獨立閱讀器，未驗證此頁原生祝福或階級適用性。');
+    assert.match(p.text('[data-w11-data-version]'), /1\.13\.4/);
+    assert.match(p.text('[data-w11-extension-version]'), /v7\.8\.9/);
+    const forbidden = /(a{40}|a{7}|26101089|https?:\/\/|未實測|未驗證來源|example-batch)/i;
+    const exposed = [...p.document.querySelectorAll('*')].flatMap(element => [element.textContent || '',
+      element.getAttribute('aria-label') || '', element.getAttribute('title') || '']).join('\n');
+    assert.doesNotMatch(exposed, forbidden);
+  } finally { p.entry.dispose(); }
 });
 // Scenario: one exact card and one unmatched card coexist.
 // Purpose: count actual name/description applications and explain partial original content.
@@ -112,6 +146,23 @@ test('UnitT40_statusExplainsIdentityEvidencePatchAndLoadingFailures', () => {
   ]) assert.match(stateText({ status:'original', reason }), text);
   assert.match(stateText({ reason:'no-matching-presentation', candidateCount:2, unmatchedCount:2 }, { status:'ready', snapshot:source }), /比對不到（2 處保留原文）/);
   assert.match(stateText({ reason:'no-matching-presentation', candidateCount:1 }, { status:'original', reason:'worker-snapshot-invalid' }), /資料完整性驗證失敗/);
+});
+// Scenario: a normal exact-match page completes its production content flow.
+// Purpose: ensure expected operational misses never pollute the console with warnings or errors.
+test('UnitT50_formalContentFlowDoesNotWarnOrError', async () => {
+  const warnings = [], errors = [];
+  const originalWarn = console.warn, originalError = console.error;
+  console.warn = (...args) => warnings.push(args);
+  console.error = (...args) => errors.push(args);
+  let p;
+  try {
+    p = await page();
+    await p.entry.startPromise;
+    assert.deepEqual(warnings, []);
+    assert.deepEqual(errors, []);
+  } finally {
+    p?.entry.dispose(); console.warn = originalWarn; console.error = originalError;
+  }
 });
 // Scenario: evidence read, resolver, missing bytes, and pin each fail independently.
 // Purpose: classify the actual failure stage, suppress raw exceptions, and never apply a partial translation.
