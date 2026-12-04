@@ -6,7 +6,9 @@ function createDocument(href = 'https://darktide.gameslantern.com/abilities/walk
   const observers = new Set();
   const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   let document;
+  const metrics = { mutations:0, deliveries:0 };
   function mutation(record) {
+    metrics.mutations++;
     for (const observer of observers) {
       const { target, options } = observer;
       if (target !== record.target && !(options.subtree && target.contains(record.target))) continue;
@@ -18,7 +20,7 @@ function createDocument(href = 'https://darktide.gameslantern.com/abilities/walk
         queueMicrotask(() => {
           observer.pending = false;
           const records = observer.takeRecords();
-          if (records.length && observers.has(observer)) observer.callback(records);
+          if (records.length && observers.has(observer)) { metrics.deliveries++; observer.callback(records); }
         });
       }
     }
@@ -64,6 +66,10 @@ function createDocument(href = 'https://darktide.gameslantern.com/abilities/walk
         contains: value => this.className.split(/\s+/).includes(value),
         add: (...values) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...values])].join(' '); }
       };
+      this.classList.remove = (...values) => { this.className = this.className.split(/\s+/).filter(v => !values.includes(v)).join(' '); };
+      const dataAttribute = key => 'data-' + key.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
+      this.dataset = new Proxy({}, { get: (_, key) => this.getAttribute(dataAttribute(key)) ?? undefined,
+        set: (_, key, value) => { this.setAttribute(dataAttribute(key), value); return true; } });
     }
     get nodeValue() { return this._value; }
     set nodeValue(value) { this._value = value; if (this.nodeType === 3) mutation({ type: 'characterData', target: this }); }
@@ -124,6 +130,7 @@ function createDocument(href = 'https://darktide.gameslantern.com/abilities/walk
     fire(name) { for (const callback of this.listeners.get(name) || []) callback({ target: this }); }
   }
   document = new Node(9); document.ownerDocument = null;
+  document.metrics = metrics;
   document.location = new URL(href); document.baseURI = href;
   document.createElement = tag => new Node(1, tag);
   document.createTextNode = text => new Node(3, null, String(text));

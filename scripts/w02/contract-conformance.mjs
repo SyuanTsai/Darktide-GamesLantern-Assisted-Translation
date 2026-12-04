@@ -143,10 +143,10 @@ function validateContract(contract, lock, packageJson, lockBytes) {
     'contractVersion', 'packageVersion', 'snapshotLockSha256', 'runtimeIntegration',
     'publicationEligible', 'owners', 'capabilities'
   ], 'W02 capability contract');
-  if (contract.contractVersion !== '1.0.0' || contract.packageVersion !== '0.2.36' ||
+  if (contract.contractVersion !== '1.0.0' || contract.packageVersion !== '0.2.37' ||
       packageJson.version !== contract.packageVersion || contract.runtimeIntegration !== false ||
       contract.publicationEligible !== false) {
-    fail('W02 capability contract must remain dev-only, non-publishing, and on package 0.2.36');
+    fail('W02 capability contract must remain dev-only, non-publishing, and on package 0.2.37');
   }
   if (typeof contract.snapshotLockSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(contract.snapshotLockSha256) ||
       contract.snapshotLockSha256 !== PINNED_LOCK_SHA256 || sha256(lockBytes) !== PINNED_LOCK_SHA256) {

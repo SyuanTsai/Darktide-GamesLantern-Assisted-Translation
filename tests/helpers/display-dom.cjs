@@ -11,6 +11,7 @@ function createDocument() {
     get parentElement() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }
     get children() { return this.childNodes.filter(n => n.nodeType === 1); }
     get isConnected() { return true; }
+    contains(node) { return this === node || this.childNodes.some(child => child.contains(node)); }
     get nextSibling() { const siblings = this.parentNode?.childNodes || []; return siblings[siblings.indexOf(this) + 1] || null; }
     get textContent() { return this.nodeType === 3 ? this.nodeValue : this.childNodes.map(n => n.textContent).join(''); }
     set textContent(value) { this.replaceChildren(document.createTextNode(String(value))); }

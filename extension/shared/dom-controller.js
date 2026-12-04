@@ -65,10 +65,14 @@
     let stopped = false;
     let monitoring = false;
     let lifecycleGeneration = 0;
+    let candidateCount = 0;
     let state = { status: 'original', reason: 'unknown-identity', identity: null };
 
     function setState(status, reason, identity = currentIdentity) {
-      state = { status, reason: reason || null, identity: copyIdentity(identity) };
+      const appliedCount = [...records.values()].filter(record => record.anchor?.isConnected
+        && record.appliedTranslation === true).length;
+      state = { status, reason: reason || null, identity: copyIdentity(identity), candidateCount, stopped,
+        appliedCount, unmatchedCount: Math.max(0, candidateCount - appliedCount) };
       try { onStatus(Object.freeze({ ...state })); } catch (_) { /* UI status listeners are optional. */ }
     }
 
@@ -200,31 +204,48 @@
       const generation = lifecycleGeneration;
       let evidence;
       let proof;
+      let failureStage = 'native-evidence-error';
       try {
+        // Include recognizable but unsupported shapes in the native-content count.
+        // Counting never supplies evidence or makes a slot eligible for translation.
+        candidateCount = new Set([
+          ...root.querySelectorAll('a.flex.items-center.gap-2, #gameslantern-tooltip, #darktide-build-editor div.fixed.max-w-sm.w-full.pointer-events-none'),
+          ...dom.collectSkillSlots(root).map(slot => slot.anchor),
+          ...dom.collectWeaponSlots(root).map(slot => slot.heading)
+        ]).size;
         evidence = await getNativeSnapshotBytes();
         if (!canContinue(generation)) return;
         if (!evidence) {
           if (currentIdentity) stopWithReason('identity-changed');
-          else setState('original', 'unknown-identity', null);
+          else setState('original', 'native-evidence-unavailable', null);
           return;
         }
+        if (typeof identityResolver.loadPinnedSnapshotForReading === 'function' && !pinnedSnapshot) {
+          setState('original', 'snapshot-loading');
+          let snapshot;
+          try { snapshot = await identityResolver.loadPinnedSnapshotForReading(); } catch (_) { snapshot = null; }
+          if (!canContinue(generation)) return;
+          if (!snapshot) {
+            stopWithReason('snapshot-load-failed');
+            return;
+          }
+          // Warm the same cached models used by resolve and by the controller,
+          // including on an empty editor before the first tooltip arrives.
+          if (typeof identityResolver.getViewModels === 'function') identityResolver.getViewModels(snapshot);
+        }
+        failureStage = 'identity-resolution-error';
         proof = await identityResolver.resolve(evidence);
         if (!canContinue(generation)) return;
       } catch (_) {
         if (!canContinue(generation)) return;
-        if (currentIdentity) stopWithReason('identity-changed');
-        else setState('original', 'unknown-identity', null);
+        if (currentIdentity) stopWithReason(failureStage);
+        else setState('original', failureStage, null);
         return;
       }
       if (!proof || proof.status !== 'verified' || !proof.identity) {
         if (currentIdentity) stopWithReason('identity-changed');
         else setState('original', proof && proof.reason === 'no-matching-presentation'
           ? proof.reason : 'unknown-identity', null);
-        return;
-      }
-
-      if (typeof getNativeSnapshotBytes.pin === 'function' && !getNativeSnapshotBytes.pin(evidence)) {
-        stopWithReason(currentIdentity ? 'identity-changed' : 'unknown-identity');
         return;
       }
 
@@ -235,6 +256,10 @@
       }
       if (currentIdentity && !sameIdentity(currentIdentity, proof.identity)) {
         stopWithReason('identity-changed');
+        return;
+      }
+      if (typeof getNativeSnapshotBytes.pin === 'function' && !getNativeSnapshotBytes.pin(evidence, proof.identity)) {
+        stopWithReason(currentIdentity ? 'identity-changed' : 'native-evidence-changed');
         return;
       }
       if (!currentIdentity) currentIdentity = copyIdentity(proof.identity);
@@ -254,9 +279,10 @@
           return;
         }
         pinnedSnapshot = result.snapshot;
-        try { models = buildViewModels(pinnedSnapshot); } catch (_) { models = []; }
+        const cached = typeof identityResolver.getViewModels === 'function' ? identityResolver.getViewModels(pinnedSnapshot) : null;
+        try { models = cached ? cached.skills : buildViewModels(pinnedSnapshot); } catch (_) { models = []; }
         if (!Array.isArray(models)) models = [];
-        try { weaponFamilies = buildWeaponFamilyViewModels(pinnedSnapshot); } catch (_) { weaponFamilies = []; }
+        try { weaponFamilies = cached ? cached.weaponFamilies : buildWeaponFamilyViewModels(pinnedSnapshot); } catch (_) { weaponFamilies = []; }
         if (!Array.isArray(weaponFamilies)) weaponFamilies = [];
       }
 
@@ -264,6 +290,11 @@
         ...dom.collectSkillSlots(root).map((slot) => ({ kind: 'skill', slot, anchor: slot.anchor })),
         ...dom.collectWeaponSlots(root).map((slot) => ({ kind: 'weapon', slot, anchor: slot.heading }))
       ];
+      // Loading can outlive several tooltip lifetimes. Count the current DOM.
+      candidateCount = new Set([
+        ...root.querySelectorAll('a.flex.items-center.gap-2, #gameslantern-tooltip, #darktide-build-editor div.fixed.max-w-sm.w-full.pointer-events-none'),
+        ...slots.map(entry => entry.anchor)
+      ]).size;
       const invalidated = reconcileRecords(slots);
       for (const entry of slots) {
         if (records.has(entry.anchor) || invalidated.has(entry.anchor)) continue;
@@ -273,7 +304,11 @@
           const matches = presentationApi.findMatchingModels(models, observation, presentationApi.matchesSkillObservation);
           if (matches.length === 1) {
             record = mutatePresentation(() => dom.applySkill(entry.slot, matches[0]));
-            if (record) { record.kind = 'skill'; record.model = matches[0]; }
+            if (record) {
+              record.kind = 'skill'; record.model = matches[0];
+              record.appliedTranslation = record.changes.some(change => entry.slot.nameElement.contains(change.node))
+                && record.changes.some(change => entry.slot.descriptionElement.contains(change.node));
+            }
           }
         } else {
           const observation = dom.observeWeapon(entry.slot);
@@ -283,7 +318,7 @@
           const matches = candidates.filter(row => matchingMarks.includes(row.mark));
           if (matches.length === 1) {
             record = mutatePresentation(() => dom.applyWeapon(entry.slot, matches[0].family, matches[0].mark, matches[0].family.marks));
-            if (record) { record.kind = 'weapon'; record.mark = matches[0].mark; }
+            if (record) { record.kind = 'weapon'; record.mark = matches[0].mark; record.appliedTranslation = record.changes.length > 0; }
           }
         }
         if (record) records.set(entry.anchor, record);
@@ -328,8 +363,11 @@
         setState('original', 'disabled', currentIdentity);
         return Promise.resolve();
       }
+      if (stopped) {
+        stopped = false;
+        if (typeof identityResolver.retryFailedSnapshot === 'function') identityResolver.retryFailedSnapshot();
+      }
       attachMonitoring();
-      if (stopped) return Promise.resolve();
       return scan();
     }
 
