@@ -86,6 +86,19 @@ test('InterT35_realClientRetriesFailedDocumentSessionAndVerifiesWorkerBytes', as
     assert.equal(p.requests(), 6);
   } finally { p.entry.dispose(); }
 });
+// Scenario: the real document session fails after the user disables translation during preload.
+// Purpose: the first re-enable starts a fresh request and applies the verified tooltip.
+test('InterT36_realClientRetriesPreloadFailureWhileDisabled', async () => {
+  const p = await page({ failure:'once', delayed:true });
+  try {
+    await p.entry.controller.setEnabled(false); p.release(); await p.entry.startPromise;
+    assert.equal(p.requests(), 1);
+    await p.entry.controller.setEnabled(true);
+    assert.equal(p.requests(), 6);
+    assert.equal(p.entry.controller.getState().status, 'ready');
+    assert.equal(p.text('[data-w11-applied-count]'), '本頁已辨識 1 處');
+  } finally { p.release(); p.entry.dispose(); }
+});
 // Scenario: the controller exposes safe failure categories, including worker verification failures.
 // Purpose: distinguish exceptions from exact-match misses without displaying exception text.
 test('UnitT40_statusExplainsIdentityEvidencePatchAndLoadingFailures', () => {

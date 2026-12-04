@@ -365,8 +365,8 @@
       }
       if (stopped) {
         stopped = false;
-        if (typeof identityResolver.retryFailedSnapshot === 'function') identityResolver.retryFailedSnapshot();
       }
+      if (typeof identityResolver.retryFailedSnapshot === 'function') identityResolver.retryFailedSnapshot();
       attachMonitoring();
       return scan();
     }

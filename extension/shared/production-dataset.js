@@ -101,6 +101,7 @@
     }
     let snapshotPromise = null;
     let loadedSnapshot = null;
+    let lastLoadFailed = false;
     const viewModels = new WeakMap();
 
     function getViewModels(snapshot) {
@@ -116,9 +117,11 @@
 
     async function getPinnedSnapshot() {
       if (!snapshotPromise) {
+        lastLoadFailed = false;
         snapshotPromise = Promise.resolve().then(() => loadSnapshot()).then((result) =>
           loadedSnapshot = result?.status === 'ready' && result.snapshot?.identity && result.snapshot.documents
-            && ['schemaVersion','gameVersion','sourceCommit','textBatch'].every(k=>result.identity?.[k]===result.snapshot.identity[k]) ? result.snapshot : null, () => null);
+            && ['schemaVersion','gameVersion','sourceCommit','textBatch'].every(k=>result.identity?.[k]===result.snapshot.identity[k]) ? result.snapshot : null, () => null)
+          .then((snapshot) => { lastLoadFailed = !snapshot; return snapshot; });
       }
       return snapshotPromise;
     }
@@ -149,7 +152,7 @@
     }
 
     function retryFailedSnapshot() {
-      if (!loadedSnapshot) snapshotPromise = null;
+      if (lastLoadFailed) snapshotPromise = null;
     }
 
     return Object.freeze({ resolve, loadPinnedSnapshotForReading: getPinnedSnapshot, getViewModels, retryFailedSnapshot });
