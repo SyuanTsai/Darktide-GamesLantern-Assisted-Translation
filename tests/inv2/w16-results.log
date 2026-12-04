@@ -1,0 +1,16 @@
+
+> darktide-gameslantern-assisted-translation@0.2.34 test:w16:package
+> node --test --test-concurrency=1 tests/w16/production-dataset.test.cjs tests/w16/production-package.test.cjs
+
+✔ UnitT10_信任快照identity與文件固定 (7.0372ms)
+✔ UnitT20_比對失敗或模糊patch不套用 (2.3403ms)
+✔ UnitT10_正式封裝以新資料契約載入且無固定版pin (484.1922ms)
+✔ UnitT20_版本格式仍檢查 (0.2468ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 638.8068

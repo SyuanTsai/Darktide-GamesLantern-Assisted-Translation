@@ -46,14 +46,18 @@ test('UnitT20_祝福原文五節勘誤與完整階級表', () => {
   assert.ok(detail.textContent.indexOf('效果內容') < detail.textContent.indexOf('條件內容'));
   reader.dispose();
 });
-// Scenario: matching skills have a null name, null description or unsafe translated text. Purpose: each original field survives independently and restore uses recorded original nodes.
+// Scenario: matching skills have partial translations, or an unresolved zero-BR template. Purpose: preserve legacy fields and reject an unresolved new shape as a whole.
 test('UnitT30_技能部分覆寫與還原', () => {
   const document = createDocument(), dom = a.createDomAdapter({ document });
   for (const model of p.buildSkillViewModels(snapshot())) {
     const parent = document.createElement('main'), anchor = document.createElement('div'), nameElement = document.createElement('div'), descriptionElement = document.createElement('div');
     nameElement.textContent = model.nativeName; for (const [index, paragraph] of model.nativeDescription.split('\n\n').entries()) { if (index) descriptionElement.append(document.createElement('br'), document.createElement('br')); descriptionElement.append(document.createTextNode(paragraph)); } anchor.append(nameElement, descriptionElement); parent.append(anchor);
     const slot = { anchor, nameElement, descriptionElement, detail: true, identityKey: 'fixture' };
-    const record = dom.applySkill(slot, model); assert.ok(record);
+    const record = dom.applySkill(slot, model);
+    if (!descriptionElement.children.length && model.descriptionResolution.status === 'untranslatable') {
+      assert.equal(record, null); assert.equal(nameElement.textContent, model.nativeName); assert.equal(descriptionElement.textContent, model.nativeDescription); continue;
+    }
+    assert.ok(record);
     assert.equal(nameElement.textContent, model.translatedName || model.nativeName); assert.equal(dom.observe(slot, record).description, model.nativeDescription); assert.equal(descriptionElement.textContent, (model.translatedDescription || model.nativeDescription).replaceAll('\n', ''));
     dom.restore(record); assert.equal(nameElement.textContent, model.nativeName); assert.equal(dom.observe(slot).description, model.nativeDescription);
     const unmatched = { ...model, nativeDescription: 'not observed' }; assert.equal(dom.applySkill(slot, unmatched), null);

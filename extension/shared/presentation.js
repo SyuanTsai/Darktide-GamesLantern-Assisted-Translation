@@ -25,7 +25,7 @@
 
   function buildSkillViewModels(snapshot) {
     const data = documents(snapshot);
-    return data ? data.skills.items.map(item => view.projectItem(item, data)) : [];
+    return data ? data.skills.items.map(item => view.projectItem(item, data, { resolveDescription: true })) : [];
   }
 
   function buildBlessingViewModels(snapshot, context = {}) {
@@ -99,7 +99,9 @@
     if (strong !== null) return strong;
     return !!visibleText(model.nativeName) && !!visibleText(model.nativeDescription)
       && visibleText(observation.name) === visibleText(model.nativeName)
-      && visibleText(observation.description) === visibleText(model.nativeDescription);
+      && (visibleText(observation.description) === visibleText(model.nativeDescription)
+        || (/[{}]/.test(model.nativeDescription) && model.descriptionResolution?.status === 'resolved'
+          && visibleText(observation.description) === visibleText(model.descriptionResolution.english.text)));
   }
 
   function matchesBlessingObservation(model, observation) {

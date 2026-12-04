@@ -1,6 +1,6 @@
 {
   "name": "darktide-gameslantern-assisted-translation",
-  "version": "0.2.34",
+  "version": "0.2.35",
   "private": true,
   "scripts": {
     "build:w01:dev": "node scripts/w01/build-dev-extension.cjs",
@@ -18,7 +18,7 @@
     "test:w10:idb": "node --test-concurrency=1 --test tests/w10/idb-integration.test.cjs",
     "test:w10:mv3": "node --test-concurrency=1 --test tests/w10/mv3-integration.test.cjs",
     "test:w10": "npm run test:w10:unit && npm run test:w10:idb && npm run test:w10:mv3",
-    "test:w11:unit": "node --test --test-concurrency=1 tests/w11/build.test.cjs tests/w11/content-entry.test.cjs tests/w11/message.test.cjs tests/w11/native-identity.test.cjs tests/w11/source-data-display.test.cjs tests/w11/dom-renderer.test.cjs tests/w11/dom-controller.test.cjs",
+    "test:w11:unit": "node --test --test-concurrency=1 tests/w11/build.test.cjs tests/w11/content-entry.test.cjs tests/w11/message.test.cjs tests/w11/native-identity.test.cjs tests/w11/source-data-display.test.cjs tests/w11/dom-renderer.test.cjs tests/w11/dom-controller.test.cjs tests/w11/skill-dom.test.cjs tests/w11/numeric-reorder.test.cjs",
     "test:w11:dom": "node --test-concurrency=1 --test tests/w11/dom-integration.test.cjs",
     "test:w11:mv3": "node --test-concurrency=1 --test tests/w11/mv3-integration.test.cjs",
     "test:w11": "npm run test:w11:unit && npm run test:w11:dom && npm run test:w11:mv3",
