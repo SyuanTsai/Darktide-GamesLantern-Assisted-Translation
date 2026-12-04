@@ -177,7 +177,8 @@
           sourceStillMatches = presentationApi.matchesWeaponObservation(record.mark, dom.observeWeapon(entry.slot, record));
         }
         const changed = record.changes.some((change) =>
-          !change.node.isConnected || change.node.nodeValue !== change.writtenValue);
+          !change.node.isConnected || change.node.nodeValue !== change.writtenValue)
+          || (typeof record.isCurrent === 'function' && !record.isCurrent());
         if (!entry || identityChanged || changed || !sourceStillMatches) {
           if (identityChanged) blockedSlots.set(anchor, record.identityKey);
           mutatePresentation(() => dom.restore(record));

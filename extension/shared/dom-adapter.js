@@ -114,7 +114,14 @@
   }
 
   function observedParagraphBreaks(element) {
-    const breaks = [...element.querySelectorAll('br')];
+    const breaks = [];
+    function visit(node) {
+      for (const child of node.childNodes || []) {
+        if (child.nodeType === 1 && child.tagName === 'BR') breaks.push(child);
+        else visit(child);
+      }
+    }
+    visit(element);
     if (breaks.length !== 2 || breaks[0].parentElement !== breaks[1].parentElement) return false;
     let node = breaks[0].nextSibling;
     while (node && node !== breaks[1]) {
@@ -122,6 +129,56 @@
       node = node.nextSibling;
     }
     return node === breaks[1];
+  }
+
+  function knownInlineDescription(element) {
+    return [...element.childNodes].every(node => node.nodeType === 3 || (
+      node.nodeType === 1 && node.tagName === 'SPAN' && node.attributes.length === 1
+      && node.hasAttribute('style')
+      && /^\s*color\s*:\s*rgb\(\s*226\s*,\s*199\s*,\s*126\s*\)\s*;?\s*$/i.test(node.getAttribute('style'))
+      && node.childNodes.length === 1 && node.childNodes[0].nodeType === 3
+    ));
+  }
+
+  function supportedDescription(element) {
+    return observedParagraphBreaks(element) || knownInlineDescription(element);
+  }
+
+  // Bind each existing span to the English token at that position. Equal numeric
+  // displays never participate in selecting a span for a Chinese parameter.
+  function planInlineDescription(element, resolution, document) {
+    if (!knownInlineDescription(element) || resolution?.status !== 'resolved') return null;
+    const { english, chinese } = resolution;
+    const originalNodes = [...element.childNodes], bindings = new Map();
+    let cursor = 0;
+    for (let index = 0; index < english.parts.length; index += 1) {
+      let literal = '';
+      while (originalNodes[cursor]?.nodeType === 3) literal += originalNodes[cursor++].nodeValue;
+      if (literal !== english.parts[index]) return null;
+      const parameter = english.params[index];
+      if (!parameter) continue;
+      const span = originalNodes[cursor++];
+      if (!span || span.nodeType !== 1 || span.childNodes[0].nodeValue !== parameter.display) return null;
+      if (!bindings.has(parameter.key)) bindings.set(parameter.key, []);
+      bindings.get(parameter.key).push(span);
+    }
+    if (cursor !== originalNodes.length) return null;
+    const writtenNodes = [], writes = [];
+    for (let index = 0; index < chinese.parts.length; index += 1) {
+      const text = document.createTextNode(''); writtenNodes.push(text);
+      writes.push({ node: text, value: chinese.parts[index], generated: true });
+      const parameter = chinese.params[index];
+      if (!parameter) continue;
+      const span = bindings.get(parameter.key)?.shift();
+      if (!span) return null;
+      writtenNodes.push(span); writes.push({ node: span.childNodes[0], value: parameter.display });
+    }
+    return { element, originalNodes, writtenNodes, writes };
+  }
+
+  function hasWrittenStructure(change) {
+    return change.element.childNodes.length === change.writtenNodes.length
+      && change.writtenNodes.every((node, index) => change.element.childNodes[index] === node);
   }
 
   function hasKnownAbilityShape(anchor) {
@@ -157,7 +214,7 @@
       || protectedElement(names[0]) || protectedElement(descriptions[0])
       || textNodes(names[0]).filter(node => !isOwned(node)).length !== 1 || hasUnownedNameElement(names[0], isOwned)
       || descriptions[0].querySelector('script, style, iframe, object, embed, template')
-      || !observedParagraphBreaks(descriptions[0])) return null;
+      || !supportedDescription(descriptions[0])) return null;
     return { nameElement: names[0], descriptionElement: descriptions[0], tooltip: true };
   }
 
@@ -170,7 +227,7 @@
       || protectedElement(names[0]) || protectedElement(descriptions[0])
       || textNodes(names[0]).filter(node => !isOwned(node)).length !== 1 || hasUnownedNameElement(names[0], isOwned)
       || descriptions[0].querySelector('a, button, input, textarea, select, script, style, iframe, object, embed, template')
-      || !observedParagraphBreaks(descriptions[0])) return null;
+      || !supportedDescription(descriptions[0])) return null;
     for (const element of descriptions[0].querySelectorAll('*')) {
       if (!isOwned(element) && !['SPAN', 'BR'].includes(element.tagName)) return null;
     }
@@ -187,7 +244,7 @@
       const descriptionElement = anchor.querySelector('.text-xs');
       if (textNodes(nameElement).filter(node => !isOwned(node)).length !== 1
         || hasUnownedNameElement(nameElement, isOwned)) continue;
-      if (!observedParagraphBreaks(descriptionElement)) continue;
+      if (!supportedDescription(descriptionElement)) continue;
       if (descriptionElement.querySelector('script, style, iframe, object, embed, template')) continue;
       slots.push(Object.freeze({ anchor, nameElement, descriptionElement,
         identityKey: skillIdentityKey(anchor, document, false) }));
@@ -586,7 +643,8 @@
         structure: slot.detail ? 'gameslantern-ability-detail-v1' : 'gameslantern-ability-card-v1',
         ...(slot.gameslanternId === undefined ? {} : { gameslanternId: slot.gameslanternId }),
         name: restoredText(slot.nameElement, record),
-        description: nodeText(slot.descriptionElement, overrides)
+        description: nodeText(record?.descriptionChange
+          ? { childNodes: record.descriptionChange.originalNodes } : slot.descriptionElement, overrides)
       });
     }
 
@@ -606,6 +664,12 @@
     function applySkill(slot, model) {
       if (!slot || !model || protectedElement(slot.anchor)
         || !presentationApi.matchesSkillObservation(model, observe(slot))) return null;
+      // Keep the established two-BR renderer unchanged. The new zero-BR path
+      // accepts only a fully resolved model and an exact positional DOM match.
+      const inline = !observedParagraphBreaks(slot.descriptionElement);
+      const descriptionChange = inline
+        ? planInlineDescription(slot.descriptionElement, model.descriptionResolution, document) : null;
+      if (inline && !descriptionChange) return null;
       const existingDetails = slot.tooltip || slot.detail
         ? slot.anchor.querySelector('[data-w11-owned="details"]')
         : slot.anchor.parentElement.querySelector(':scope > [' + OWNED_ATTRIBUTE + '="details"]');
@@ -617,8 +681,9 @@
       const titleNode = textNodes(slot.nameElement)[0];
       if (typeof model.translatedName === 'string') writes.push({ node: titleNode, value: model.translatedName });
       const parameterValues = Object.values(model.translationParams).filter((value) => typeof value === 'string' && value.trim());
-      const descriptionWrites = [];
-      for (let index = 0; targetParagraphs.length === groups.length && index < groups.length; index += 1) {
+      const descriptionWrites = descriptionChange ? descriptionChange.writes : [];
+      const legacyTemplate = /[{}]/.test(model.nativeDescription || '');
+      for (let index = 0; !inline && !legacyTemplate && targetParagraphs.length === groups.length && index < groups.length; index += 1) {
         const groupWrites = planParagraphWrites(groups[index], targetParagraphs[index], parameterValues);
         if (!groupWrites) { descriptionWrites.length = 0; break; }
         descriptionWrites.push(...groupWrites);
@@ -626,14 +691,16 @@
       writes.push(...descriptionWrites);
       const changes = [];
       for (const row of writes) {
-        if (row.node.nodeValue === row.value) continue;
+        if (row.node.nodeValue === row.value && !row.generated) continue;
         changes.push({ node: row.node, originalValue: row.node.nodeValue, writtenValue: row.value });
       }
       const pending = [...(model.anchoredErrata || [])];
       const inserted = [];
       for (const field of ['name', 'official']) {
         const full = field === 'name' ? model.translatedName : model.translatedDescription;
-        const candidates = field === 'name' ? writes.filter(row => row.node === titleNode) : descriptionWrites;
+        // Inline descriptions must retain only their native colored spans. Keep
+        // official errata in the existing details fallback instead of inserting marks.
+        const candidates = field === 'name' ? writes.filter(row => row.node === titleNode) : inline ? [] : descriptionWrites;
         let cursor = 0;
         for (const row of candidates) {
           if (!row.value) continue;
@@ -656,6 +723,7 @@
       if (!changes.length && !details) return null;
       if (details && slot.tooltip) details.classList.add('w11-extension-tooltip-panel');
       for (const change of changes) change.node.nodeValue = change.writtenValue;
+      if (descriptionChange) slot.descriptionElement.replaceChildren(...descriptionChange.writtenNodes);
       const ownedNodes = details ? [details] : [];
       for (const entry of inserted) {
         const { node, fragment, change } = entry;
@@ -669,7 +737,8 @@
         if (slot.tooltip || slot.detail) slot.descriptionElement.parentNode.insertBefore(details, slot.descriptionElement.nextSibling);
         else slot.anchor.parentNode.insertBefore(details, slot.anchor.nextSibling);
       }
-      return { anchor: slot.anchor, changes, details, ownedNodes, identityKey: slot.identityKey };
+      return { anchor: slot.anchor, changes, details, ownedNodes, identityKey: slot.identityKey,
+        ...(descriptionChange ? { descriptionChange, isCurrent: () => hasWrittenStructure(descriptionChange) } : {}) };
     }
 
     function applyWeapon(slot, family, mark, marks) {
@@ -697,6 +766,12 @@
 
     function restore(record) {
       if (!record) return;
+      const descriptionChange = record.descriptionChange;
+      // A website rerender owns its replacement nodes. Restore our original
+      // ordering only while the installed sequence still belongs to this record.
+      if (descriptionChange && hasWrittenStructure(descriptionChange)) {
+        descriptionChange.element.replaceChildren(...descriptionChange.originalNodes);
+      }
       for (const change of record.changes) {
         if (change.node.isConnected && change.node.nodeValue === change.writtenValue) {
           change.node.nodeValue = change.originalValue;

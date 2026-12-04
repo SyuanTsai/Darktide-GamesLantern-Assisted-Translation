@@ -1,0 +1,10 @@
+✔ InterT10_原站微任務變更在掃描結束後仍自動還原 (12.2691ms)
+✔ InterT20_巢狀原站節點使名稱結構失效 (5.9084ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 95.7476

@@ -17,7 +17,7 @@
 
 **Quick start:**
 
-1. Run `npm run package:w16:release -- --version 0.2.34 --output-dir "../gameslantern-release-0.2.34"` from the repository root. The output directory is created next to the repository and must not exist yet.
+1. Run `npm run package:w16:release -- --version 0.2.35 --output-dir "../gameslantern-release-0.2.35"` from the repository root. The output directory is created next to the repository and must not exist yet.
 2. Extract the ZIP, open `chrome://extensions`, enable Developer mode, and choose **Load unpacked**. Select the extracted folder containing `manifest.json`. See [local installation and verification](docs/w16/release-runbook.md#local-installation-and-verification).
 3. Open a supported GamesLantern page. Use **啟用繁體** to enable Traditional Chinese or **切回原文** to restore the original text.
 
@@ -44,7 +44,7 @@
 
 **快速開始：**
 
-1. 在儲存庫根目錄執行 `npm run package:w16:release -- --version 0.2.34 --output-dir "../gameslantern-release-0.2.34"`。輸出目錄會建立在儲存庫旁邊，且必須尚未存在。
+1. 在儲存庫根目錄執行 `npm run package:w16:release -- --version 0.2.35 --output-dir "../gameslantern-release-0.2.35"`。輸出目錄會建立在儲存庫旁邊，且必須尚未存在。
 2. 解壓縮 ZIP，開啟 `chrome://extensions` 並啟用開發人員模式，選擇**載入未封裝項目**，再選取解壓縮後包含 `manifest.json` 的資料夾。詳見[本機安裝與驗證](docs/w16/release-runbook.md#local-installation-and-verification)。
 3. 開啟支援的 GamesLantern 頁面。選擇**啟用繁體**來顯示繁體中文，或選擇**切回原文**來還原原始文字。
 
