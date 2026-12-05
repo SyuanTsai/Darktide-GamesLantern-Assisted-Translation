@@ -26,12 +26,12 @@ function controllerFor(document, snapshot = source, root = '../..') {
   return createDomController({ document, adapter, identityResolver: resolver,
     getNativeSnapshotBytes: provider, client: { initialize: async () => ({ status: 'ready', snapshot, identity: snapshot.identity }) } });
 }
-async function run(root = '../..', snapshot = source) {
+async function run(root = '../..', snapshot = source, createController = controllerFor, rows = fixture.rows) {
   const document = createDocument('https://darktide.gameslantern.com/abilities');
-  const surfaces = fixture.rows.map(row => surface(row, document));
+  const surfaces = rows.map(row => surface(row, document));
   const originals = surfaces.map(s => s.anchor.outerHTML);
   const nodes = surfaces.map(s => [...s.descriptionElement.childNodes]);
-  const controller = controllerFor(document, snapshot, root);
+  const controller = createController(document, snapshot, root);
   await controller.start();
   surfaces.forEach((s, index) => {
     const originalElements = nodes[index].filter(node => node.nodeType === 1);
@@ -50,4 +50,14 @@ async function run(root = '../..', snapshot = source) {
   controller.dispose();
   return { outputs, originals };
 }
-module.exports = { fixture, source, surface, controllerFor, run };
+async function runInBatches(createController) {
+  const outputs = [];
+  const batchSize = 24;
+  for (let offset = 0; offset < fixture.rows.length; offset += batchSize) {
+    const rows = fixture.rows.slice(offset, offset + batchSize);
+    const batch = await run(undefined, undefined, createController, rows);
+    outputs.push(...batch.outputs);
+  }
+  return outputs;
+}
+module.exports = { fixture, source, surface, controllerFor, run, runInBatches };

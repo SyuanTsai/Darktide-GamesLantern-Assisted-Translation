@@ -1,9 +1,7 @@
 const test = require('node:test'); const assert = require('node:assert/strict'); const path = require('node:path');
 const { loadRuntime, createPrivateProfileRoot, removePrivateProfileRoot } = require('./browser-runtime.cjs');
-const { fixture11 } = require('../helpers/source-data-fixture-11.cjs'); const examples = require('../fixtures/damage-profiles-examples.json');
-const { snapshotRoutes, seedDownloadedSnapshot } = require('../helpers/source-data-browser.cjs');
 const { buildDevExtension } = require('../../scripts/shared/build-dev-extension.cjs');
-// Scenario: Given a test-injected release coordinator in an unpacked MV3 worker, restart the browser with the same profile.
+// Scenario: Given the production release coordinator and fixture transport in an unpacked MV3 worker, restart with the same profile.
 // Purpose: Exercise real runtime messages and revision/file recovery from native IndexedDB.
 test('InterT20_MV3單檔訊息與重啟固定版本', async t => {
   let runtime; try { runtime = loadRuntime(); } catch (e) { t.skip(e.message); return; }
@@ -16,6 +14,7 @@ test('InterT20_MV3單檔訊息與重啟固定版本', async t => {
   delete manifest.dataRevision;
   const terms = encode(data.terms);
   manifest.files.push({ kind: 'terms', path: 'domains/terms.json', sizeBytes: Buffer.byteLength(terms), sha256: hash(terms), dependencies: [] });
+  manifest.files.push({ kind: 'skill', path: 'domains/skills/missing.json', sizeBytes: 2, sha256: hash('{}'), dependencies: [] });
   manifest.files.sort((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   manifest.dataRevision = hash(encode(manifest));
   const base = '/data/' + manifest.dataRevision + '/', routes = {};
@@ -26,17 +25,13 @@ test('InterT20_MV3單檔訊息與重啟固定版本', async t => {
   const built = buildDevExtension({ includeTestHarness: true }), profile = createPrivateProfileRoot();
   const workerPath = path.join(built.extensionPath, 'shared', 'service-worker.js');
   let source = fs.readFileSync(workerPath, 'utf8');
-  const anchor = '      coordinator\n    }));';
+  const anchor = '      fetchImpl: root.fetch.bind(root)';
   assert.equal(source.split(anchor).length, 2);
-  source = source.replace(anchor, `      coordinator,
-      releaseCoordinator: root.W10SharedUpdateCoordinator.createReleaseCoordinator({
-        store: root.W10SharedSnapshotStore.createReleaseStore(), fetchImpl: async url => {
-          const routes = ${JSON.stringify(routes)}, body = routes[new URL(url).pathname];
-          const response = new Response(body, { status: body === undefined ? 404 : 200, headers: { 'content-type': 'application/json' } });
-          return { status: response.status, ok: response.ok, redirected: false, url, headers: response.headers, body: response.body };
-        }
-      })
-    }));`);
+  source = source.replace(anchor, `      fetchImpl: async url => {
+    const routes = ${JSON.stringify(routes)}, body = routes[new URL(url).pathname];
+    const response = new Response(body, { status: body === undefined ? 404 : 200, headers: { 'content-type': 'application/json' } });
+    return { status: response.status, ok: response.ok, redirected: false, url, headers: response.headers, body: response.body };
+  }`);
   fs.writeFileSync(workerPath, source);
   const launch = () => runtime.playwright.chromium.launchPersistentContext(profile, { executablePath: runtime.executablePath, headless: true,
     args: ['--disable-extensions-except=' + built.extensionPath, '--load-extension=' + built.extensionPath] });
@@ -44,31 +39,17 @@ test('InterT20_MV3單檔訊息與重啟固定版本', async t => {
   try {
     context = await launch(); let worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
     let page = await context.newPage(); await page.goto(worker.url().replace('/shared/service-worker.js', '/w10-harness.html'));
-    const first = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'W10_GET_RELEASE_INDEX', domain: 'skills' }));
-    assert.equal(first.ok, true); assert.equal(first.result.dataRevision, manifest.dataRevision);
+    const first = await page.evaluate(async () => { const c = W10SharedClient.createReleaseClient(); const result = await c.initialize('skills'); return {status:result.status,dataRevision:result.dataRevision}; });
+    assert.equal(first.status, 'ready'); assert.equal(first.dataRevision, manifest.dataRevision);
     await context.close(); context = await launch(); worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
     page = await context.newPage(); await page.goto(worker.url().replace('/shared/service-worker.js', '/w10-harness.html'));
-    const detailPath = manifest.files.find(row => row.kind === 'skill').path;
-    const response = await page.evaluate(({ revision, detailPath }) => chrome.runtime.sendMessage({ type: 'W10_GET_RELEASE_FILE', dataRevision: revision, path: detailPath }), { revision: manifest.dataRevision, detailPath });
-    assert.equal(response.ok, true); assert.equal(response.dataRevision, manifest.dataRevision); assert.equal(response.path, detailPath); assert.ok(response.bytes);
+    const detailPath = manifest.files.find(row => row.kind === 'skill' && !row.path.endsWith('/missing.json')).path;
+    const response = await page.evaluate(async ({ detailPath }) => {
+      const client = W10SharedClient.createReleaseClient(); const state = await client.initialize('skills', {active:false});
+      const errors = []; for (let i=0;i<2;i++) try { await client.getFile('domains/skills/missing.json'); } catch (e) { errors.push(e.code); }
+      const detail = await client.getFile(detailPath); return {status:state.status,revision:state.dataRevision,errors,category:detail.category};
+    }, { detailPath });
+    assert.equal(response.status, 'ready'); assert.equal(response.revision, manifest.dataRevision);
+    assert.deepEqual(response.errors, ['RELEASE_FILE_NOT_FOUND','RELEASE_FILE_NOT_FOUND']); assert.equal(response.category, 'skills');
   } finally { if (context) await context.close(); removePrivateProfileRoot(profile); }
-});
-// Scenario: an unpacked worker serves a new-format fixture to its own extension page.
-// Purpose: native MV3 messaging, base64 and client revalidation work without public network access.
-test('InterT10_MV3新格式訊息與client複驗', async t => {
-  let runtime; try {runtime=loadRuntime();} catch(e) {t.skip(e.message);return;}
-  const built=buildDevExtension({includeTestHarness:true}); const profile=path.join(built.outputRoot,'profile'); let context;
-  try {
-    context=await runtime.playwright.chromium.launchPersistentContext(profile,{executablePath:runtime.executablePath,headless:true,
-      args:['--disable-extensions-except='+built.extensionPath,'--load-extension='+built.extensionPath]});
-    let worker=context.serviceWorkers()[0]; if(!worker) worker=await context.waitForEvent('serviceworker');
-    const extensionBase=worker.url().replace('/shared/service-worker.js','/');
-    await context.route('**/*',route=>route.request().url().startsWith(extensionBase)?route.continue():route.abort());
-    // Seed via the real store so the original boot coordinator can serve inactive without fetching.
-    const data = fixture11(); data.weapons.items[0].values.damageProfiles = structuredClone(examples[1].values.damageProfiles);
-    await worker.evaluate(seedDownloadedSnapshot, snapshotRoutes(data));
-    const page=await context.newPage(); await page.goto(worker.url().replace('/shared/service-worker.js','/w10-harness.html'));
-    const result=await page.evaluate(async()=>{const client=W10SharedClient.createW10Client();const x=await client.initialize({active:false});return {status:x.status,source:x.source,identity:x.identity,files:Object.keys(x.snapshot.files),profiles:x.snapshot.documents.weapons.items[0].values.damageProfiles};});
-    assert.equal(result.status,'ready');assert.equal(result.identity.gameVersion,data.current.gameVersion);assert.equal(result.files.length,4); assert.deepEqual(result.profiles, examples[1].values.damageProfiles);
-  } finally {if(context) await context.close();}
 });

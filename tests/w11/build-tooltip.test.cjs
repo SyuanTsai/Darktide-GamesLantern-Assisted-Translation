@@ -37,7 +37,7 @@ async function page({ empty = false, mixed = false, failure = false, delayed = f
     return new Promise(resolve => handler(message, sender, resolve));
   } };
   const entry = startPage({ document, location:document.location, chrome:{ runtime }, crypto:globalThis.crypto,
-    addEventListener, removeEventListener });
+    addEventListener, removeEventListener }, { legacyFixture: true });
   return { entry, document, snapshot, release, fire, requests:() => requests, manifests:() => manifests,
     text: selector => entry.controls.querySelector(selector).textContent,
     visibleText: () => [...document.querySelectorAll('*')].map(element => element.textContent || '').join('\n'),

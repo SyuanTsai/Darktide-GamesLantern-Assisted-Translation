@@ -16,14 +16,14 @@ if (typeof importScripts === 'function' && typeof module === 'undefined') {
   if (!commonJs && root.chrome && root.chrome.runtime && root.chrome.runtime.onMessage) {
     root.__W10_BOOT_MARKER = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
     root.__W10_BOOT_TIME_ORIGIN = root.performance && root.performance.timeOrigin;
-    const store = root.W10SharedSnapshotStore.createSnapshotStore();
-    const coordinator = root.W10SharedUpdateCoordinator.createUpdateCoordinator({
+    const store = root.W10SharedSnapshotStore.createReleaseStore();
+    const releaseCoordinator = root.W10SharedUpdateCoordinator.createReleaseCoordinator({
       store,
       fetchImpl: root.fetch.bind(root)
     });
     root.chrome.runtime.onMessage.addListener(api.createMessageHandler({
       runtime: root.chrome.runtime,
-      coordinator
+      releaseCoordinator
     }));
   }
 })(typeof globalThis === 'object' ? globalThis : this, function (loaderApi, storeApi, coordinatorApi) {
@@ -120,7 +120,7 @@ if (typeof importScripts === 'function' && typeof module === 'undefined') {
   }
 
   function createMessageHandler({ runtime, coordinator, releaseCoordinator } = {}) {
-    if (!runtime || typeof runtime.id !== 'string' || !coordinator || typeof coordinator.getSnapshot !== 'function') {
+    if (!runtime || typeof runtime.id !== 'string' || (!coordinator && !releaseCoordinator) || (coordinator && typeof coordinator.getSnapshot !== 'function')) {
       throw new TypeError('W10 message handler requires runtime and coordinator');
     }
     return function handleMessage(message, sender, sendResponse) {
@@ -157,6 +157,7 @@ if (typeof importScripts === 'function' && typeof module === 'undefined') {
           }).catch(error => sendResponse(errorResponse(error && error.code ? String(error.code) : 'UPDATE_FAILED')));
         return true;
       }
+      if (!coordinator) { sendResponse(errorResponse('INVALID_MESSAGE')); return false; }
       const isFile = message && message.type === FILE_MESSAGE_TYPE;
       if (isFile ? (!exactKeys(message, ['type', 'category', 'identity', 'digest'], [])
         || !loaderApi.CATEGORIES.includes(message.category) || typeof message.digest !== 'string'

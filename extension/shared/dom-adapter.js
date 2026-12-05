@@ -830,28 +830,46 @@
       }
     }
 
-    function createBlessingReader(models) {
-      if (!Array.isArray(models)) throw new TypeError('blessing reader models must be an array');
+    function createBlessingReader(entries, loadModels) {
+      if (!Array.isArray(entries)) throw new TypeError('blessing reader entries must be an array');
       const element = document.createElement('section'); element.setAttribute(OWNED_ATTRIBUTE, 'blessing-reader'); element.className = 'w11-extension-blessing-reader';
       const heading = document.createElement('h2'); heading.textContent = '祝福翻譯閱讀'; element.append(heading);
       const label = document.createElement('label'); label.textContent = '祝福';
       const select = document.createElement('select'); select.setAttribute('aria-label', '祝福'); label.append(select); element.append(label);
       const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = '選擇祝福'; select.append(placeholder);
-      const rows = [...new Map(models.map(row => [row.id, row])).values()];
-      rows.forEach((row, index) => { const option = document.createElement('option'); option.value = String(index); option.textContent = row.translatedName || row.nativeName || row.id; select.append(option); });
+      const rows = [...new Map(entries.map(row => [row.id, row])).values()];
+      rows.forEach((row, index) => {
+        const option = document.createElement('option');
+        option.value = String(index);
+        const localized = row.name?.zh;
+        option.textContent = row.translatedName || (localized && row.name.origin === 'glossary' ? localized + '（非官方譯名）' : localized)
+          || row.nativeName || row.name?.en || row.id;
+        select.append(option);
+      });
       const result = document.createElement('div'); result.setAttribute('data-w11-blessing-result', ''); element.append(result);
-      const render = () => {
-        result.replaceChildren(); if (select.value === '') return;
-        const row = rows[Number(select.value)]; if (!row) return;
+      let selection = 0;
+      function renderModel(row) {
+        if (!row) return;
         const name = document.createElement('h3'); appendMarkedText(name, row.translatedName || row.nativeName, (row.anchoredErrata || []).filter(a => a.field === 'name')); result.append(name);
         if (row.translatedDescription) { const description = document.createElement('p'); description.className = 'w11-extension-blessing-description'; appendMarkedText(description, row.translatedDescription, (row.anchoredErrata || []).filter(a => a.field === 'official')); result.append(description); }
         const details = makeDetails(document, row); if (details) result.append(details);
         const table = makeTierTable(document, row.tierTable); if (table) result.append(table);
         const applicability = document.createElement('p'); applicability.setAttribute('data-w11-blessing-applicability', '');
         applicability.textContent = '適用武器：' + row.applicability.weapons.map(w => w.name + '／' + w.markId).join('、'); result.append(applicability);
-      };
+      }
+      function render() {
+        const current = ++selection;
+        result.replaceChildren();
+        if (select.value === '') return;
+        const row = rows[Number(select.value)];
+        if (!row) return;
+        if (!loadModels) { renderModel(row); return; }
+        Promise.resolve().then(() => loadModels(row.path)).then(models => {
+          if (current === selection) renderModel(models?.[0]);
+        }).catch(() => {});
+      }
       select.addEventListener('change', render);
-      return Object.freeze({ element, dispose() { select.removeEventListener('change', render); element.remove(); } });
+      return Object.freeze({ element, dispose() { selection++; select.removeEventListener('change', render); element.remove(); } });
     }
 
     function selectedPatchLabel(root = document) {
