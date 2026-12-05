@@ -360,10 +360,19 @@
       });
     }
 
+    function isReleaseSlotVisible(entry) {
+      if (!intersectionObserver || typeof entry.anchor.getBoundingClientRect !== 'function') return true;
+      const rect = entry.anchor.getBoundingClientRect();
+      return rect.bottom > 0 && rect.right > 0 && rect.top < view.innerHeight && rect.left < view.innerWidth;
+    }
+
     function drainReleaseReads() {
       while (activeReleaseReads < 4 && releaseReadQueue.length) {
         const job = releaseReadQueue.shift();
-        if (!canContinue(job.generation) || job.epoch !== releaseEpoch) { job.resolve(null); continue; }
+        if (!canContinue(job.generation) || job.epoch !== releaseEpoch || !isReleaseSlotVisible(job.entry)) {
+          job.resolve(null);
+          continue;
+        }
         activeReleaseReads += 1;
         Promise.resolve().then(() => job.entry.kind === 'skill'
           ? releaseResolver.findSkill(job.observation) : releaseResolver.findWeapon(job.observation))
@@ -414,42 +423,37 @@
           if (!observedAnchors.has(entry.anchor)) { observedAnchors.add(entry.anchor); intersectionObserver.observe(entry.anchor); }
         }
       }
-      const visible = entry => {
-        if (!intersectionObserver || typeof entry.anchor.getBoundingClientRect !== 'function') return true;
-        const rect = entry.anchor.getBoundingClientRect();
-        return rect.bottom > 0 && rect.right > 0 && rect.top < view.innerHeight && rect.left < view.innerWidth;
-      };
-      for (const entry of slots.filter(visible)) {
-        if (!canContinue(generation) || epoch !== releaseEpoch) return;
-        if (records.has(entry.anchor) || invalidated.has(entry.anchor)) continue;
+      await Promise.all(slots.filter(isReleaseSlotVisible).map(async entry => {
+        if (records.has(entry.anchor) || invalidated.has(entry.anchor)) return;
         const observe = entry.kind === 'skill' ? dom.observe : dom.observeWeapon;
         const observation = observe(entry.slot);
         const original = JSON.stringify(observation);
         const originalIdentityKey = entry.slot.identityKey;
-        let result;
-        result = await readRelease(entry, observation, epoch, generation);
+        const result = await readRelease(entry, observation, epoch, generation);
         if (!canContinue(generation) || epoch !== releaseEpoch) return;
-        failure = releaseGuard();
-        if (failure) { stopWithReason(failure); return; }
-        if (entry.anchor.isConnected === false || (typeof root.contains === 'function' && !root.contains(entry.anchor))) continue;
+        const currentFailure = releaseGuard();
+        if (currentFailure) { stopWithReason(currentFailure); return; }
+        if (!result || records.has(entry.anchor) || entry.anchor.isConnected === false
+          || (typeof root.contains === 'function' && !root.contains(entry.anchor))) return;
         // Detail pages require a document-wide uniqueness check; ordinary card and
         // tooltip shapes can be revalidated in their immediate parent subtree.
         const scope = entry.kind === 'skill' && !entry.slot.detail && entry.anchor.parentElement
           && typeof entry.anchor.parentElement.querySelectorAll === 'function' ? entry.anchor.parentElement : root;
         const live = entry.kind === 'skill' ? dom.collectSkillSlots(scope) : dom.collectWeaponSlots(root);
         const current = live.find(slot => (entry.kind === 'skill' ? slot.anchor : slot.heading) === entry.anchor);
-        if (!current || current.identityKey !== originalIdentityKey || JSON.stringify(observe(current)) !== original) continue;
+        if (!current || current.identityKey !== originalIdentityKey || JSON.stringify(observe(current)) !== original) return;
         let record = null;
-        if (entry.kind === 'skill' && result && presentationApi.matchesSkillObservation(result, observation)) {
+        if (entry.kind === 'skill' && presentationApi.matchesSkillObservation(result, observation)) {
           record = mutatePresentation(() => dom.applySkill(current, result));
           if (record) { record.kind = 'skill'; record.model = result; record.appliedTranslation = record.changes.some(change => current.nameElement.contains(change.node)) && record.changes.some(change => current.descriptionElement.contains(change.node)); }
-        } else if (entry.kind === 'weapon' && result && result.family && result.mark && presentationApi.matchesWeaponObservation(result.mark, observation)) {
+        } else if (entry.kind === 'weapon' && result.family && result.mark && presentationApi.matchesWeaponObservation(result.mark, observation)) {
           record = mutatePresentation(() => dom.applyWeapon(current, result.family, result.mark, result.family.marks));
           if (record) { record.kind = 'weapon'; record.mark = result.mark; record.appliedTranslation = record.changes.length > 0; }
         }
         if (record) records.set(entry.anchor, record);
         setState(records.size ? 'ready' : 'original', records.size ? null : 'no-matching-presentation', currentIdentity);
-      }
+      }));
+      if (!canContinue(generation) || epoch !== releaseEpoch) return;
       setState(records.size ? 'ready' : 'original', records.size ? null : 'no-matching-presentation', currentIdentity);
     }
 

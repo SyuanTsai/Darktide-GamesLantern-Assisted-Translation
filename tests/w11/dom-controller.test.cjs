@@ -175,6 +175,129 @@ test('UnitT80_優先讀可見卡並於捲動後載入', async () => {
 });
 
 
+// Scenario: Given six visible cards and an offscreen card, when one of four active reads finishes,
+// then its card renders without waiting for the first read and space opens for another visible card.
+// Purpose: Guard the concurrency limit, viewport checks, missing files, and navigation during reads.
+test('UnitT85_同屏能力卡獨立完成且最多四筆讀取', async () => {
+  const data = snapshot();
+  const model = presentation.buildSkillViewModels(data)[0];
+  const models = Array.from({ length: 7 }, (_, index) => ({ ...model, nativeName: `Skill ${index}` }));
+  const byName = new Map(models.map((entry, index) => [entry.nativeName, index]));
+  const pending = models.map(() => deferred());
+  const started = [];
+  const applied = [];
+  const restored = [];
+  const offscreen = new Set([6]);
+  let active = 0;
+  let peak = 0;
+  const view = {
+    innerWidth: 100, innerHeight: 100, addEventListener() {}, removeEventListener() {},
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} }
+  };
+  const slots = models.map((_, index) => ({
+    anchor: {
+      isConnected: true,
+      getBoundingClientRect() {
+        const top = offscreen.has(index) ? 200 : 10;
+        return { top, bottom: top + 20, left: 10, right: 30 };
+      }
+    },
+    identityKey: index,
+    nameElement: { contains: () => true },
+    descriptionElement: { contains: () => true }
+  }));
+  const document = { location: { pathname: '/abilities' }, defaultView: view, querySelectorAll: () => [] };
+  const adapter = {
+    selectedPatchLabel: () => ({ status: 'absent' }),
+    collectSkillSlots: () => slots,
+    collectWeaponSlots: () => [],
+    observe: slot => ({
+      structure: 'gameslantern-ability-card-v1', name: models[slot.identityKey].nativeName,
+      description: model.nativeDescription
+    }),
+    applySkill(slot) {
+      applied.push(slot.identityKey);
+      return {
+        anchor: slot.anchor, identityKey: slot.identityKey,
+        changes: [{ node: { isConnected: true, nodeValue: 'zh' }, writtenValue: 'zh' }]
+      };
+    },
+    restore(record) { restored.push(record.identityKey); }
+  };
+  const releaseResolver = {
+    initialize: async () => ({ status: 'ready', identity: data.identity }),
+    async findSkill(observation) {
+      const index = byName.get(observation.name);
+      started.push(index);
+      active++;
+      peak = Math.max(peak, active);
+      try { return await pending[index].promise; }
+      finally { active--; }
+    },
+    findWeapon: async () => null
+  };
+  const controller = createDomController({ document, adapter, releaseResolver });
+  const scan = controller.start();
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    pending[1].resolve(models[1]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual({ started: [...started], applied: [...applied], peak },
+      { started: [0, 1, 2, 3, 4], applied: [1], peak: 4 });
+
+    // The queued card scrolls out of view, and an earlier card's single-file result is missing.
+    offscreen.add(5);
+    pending[0].resolve(null);
+    pending[2].resolve(models[2]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual({ started: [...started], applied: [...applied], peak },
+      { started: [0, 1, 2, 3, 4], applied: [1, 2], peak: 4 });
+    assert.equal(controller.getState().status, 'ready');
+
+    // The previous page's remaining results must not render after navigation.
+    document.location.pathname = '/build-editor';
+    pending[3].resolve(models[3]);
+    pending[4].resolve(models[4]);
+    await scan;
+    assert.deepEqual(applied, [1, 2]);
+    assert.deepEqual(restored, [1, 2]);
+    assert.equal(controller.getState().reason, 'identity-changed');
+  } finally {
+    pending.forEach((read, index) => read.resolve(models[index]));
+    await scan;
+    controller.dispose();
+  }
+});
+
+// Scenario: Given a pending card read, when the same visible card is scanned again, then only the new scan may apply its result.
+// Purpose: Verify the scan epoch guard independently of route, patch, and DOM changes.
+test('UnitT86_同頁開始新掃描後不得套用舊結果', async () => {
+  const previous = deferred();
+  const current = deferred();
+  let started = 0;
+  const h = releaseHarness(() => (++started === 1 ? previous : current).promise);
+  const previousScan = h.controller.start();
+  await new Promise(resolve => setImmediate(resolve));
+  const currentScan = h.controller.scan();
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(started, 2);
+    previous.resolve(h.model);
+    await previousScan;
+    assert.equal(h.applied, 0);
+
+    current.resolve(h.model);
+    await currentScan;
+    assert.equal(h.applied, 1);
+    assert.equal(h.controller.getState().status, 'ready');
+  } finally {
+    previous.resolve(h.model);
+    current.resolve(h.model);
+    await Promise.all([previousScan, currentScan]);
+    h.controller.dispose();
+  }
+});
+
 // Scenario: the independent blessing reader owns its page. Purpose: the DOM controller does not request the skills index or pin that domain.
 test('UnitT90_祝福閱讀器頁不載入技能索引', async () => {
   let calls=0; const h=releaseHarness(async()=>{calls++;return null;}); h.document.location.pathname='/weapon-blessing-traits';
