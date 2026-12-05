@@ -2,14 +2,14 @@
 
 本表用於防止新架構只以自己的測試驗收，而未以舊版 0.2.30 為基準造成流程退化。基準為舊版 0.2.30（本機 main b18f5ee）及新架構（origin/main）；下表是驗收要求，並非宣稱目前全部達標。
 
-每個影響行為的 PR 合併前應重新檢查相關條目。自動檢查標準入口為 `npm run test:source-data`；使用 Node.js 原生 `node:test` runner，其中標記原生瀏覽器的案例須按既有流程另跑。實機檢查保留以驗證真實網站與載入時序。資料載入、快取與更新依 [資料載入說明](SOURCE_DATA_LOADER.md)；資料發布契約見 [SYP-809 發布契約](https://github.com/SyuanTsai/DarkTide-Web/blob/main/docs/contracts/data-publication.md)。
+每個影響行為的 PR 合併前應重新檢查相關條目。自動檢查標準入口為 `npm run test:source-data`；使用 Node.js 原生 `node:test` runner，其中標記原生瀏覽器的案例須按既有流程另跑。實機檢查保留以驗證真實網站與載入時序。現行資料載入由 [client.js](../extension/shared/client.js)、[service-worker.js](../extension/shared/service-worker.js) 與 [production-dataset.js](../extension/shared/production-dataset.js) 實作；資料發布契約見 [SYP-809 發布契約](https://github.com/SyuanTsai/DarkTide-Web/blob/main/docs/contracts/data-publication.md)。
 
 ## 核心流程
 
 | 編號 | 頁面 | 操作 | 應看到的結果 | 可量數字（下限或上限） | 驗證方式（自動測試／實機檢查表項目編號） | 舊版 0.2.30 基準出處（檔:函式） |
 |---|---|---|---|---|---|---|
 | CF-1 | 擴充功能控制面板及支援頁面 | 啟用翻譯，檢查資訊列和頁面內容 | 只有控制面板資訊列顯示擴充功能版本、遊戲版本（例如 1.13.4）、本頁已辨識處數及保留英文的具體原因；不得以可見文字顯示來源 commit、textBatch、來源連結或「未實測／未驗證來源」提示；名稱、描述、提示框、卡片及祝福閱讀器內不得有版本或來源標籤；診斷寫入 console。 | 辨識處數＝成功套用的位置數：一張卡片或一個提示框算 1，其名稱及多段描述仍為同一處。另量被改動的文字節點總數作診斷，不作驗收數字，且與辨識處數無換算關係。 | [build-tooltip](../tests/w11/build-tooltip.test.cjs) InterT10、InterT15、InterT20／RC-1 | `extension/content.js:refresh`、`extension/adapters.js:apply` |
-| CF-2 | 支援頁面 | 啟用繁體，再切回原文；載入失敗後重試及載入期間切換 | 切回後與網站原文逐字相同；任何狀態均可不重新整理恢復，載入失敗後再按「啟用繁體」可重試，載入期間切換亦以最後選擇為準。 | 還原後仍被擴充功能改動的節點數為 0；逐一比對替換紀錄與網站原文。 | [dom-integration](../tests/w11/dom-integration.test.cjs) InterT10；[build-tooltip](../tests/w11/build-tooltip.test.cjs) InterT35、InterT50；[tooltip-race](../tests/w11/tooltip-race.test.cjs) InterT40；[dom-controller](../tests/w11/dom-controller.test.cjs) UnitT30（單檔舊讀取不套用）／RC-2、RC-3a、RC-3b | `extension/content.js:refresh`、`extension/content.js:finish` |
+| CF-2 | 支援頁面 | 啟用繁體，再切回原文；載入失敗後重試及載入期間切換 | 切回後與網站原文逐字相同；任何狀態均可不重新整理恢復，載入失敗後再按「啟用繁體」可重試，載入期間切換亦以最後選擇為準。 | 還原後仍被擴充功能改動的節點數為 0；逐一比對替換紀錄與網站原文。 | [dom-integration](../tests/w11/dom-integration.test.cjs) InterT10；[build-tooltip](../tests/w11/build-tooltip.test.cjs) InterT35、InterT50；[tooltip-race](../tests/w11/tooltip-race.test.cjs) InterT40；[dom-controller](../tests/w11/dom-controller.test.cjs) UnitT30_關閉後舊讀取不得提交（單檔舊讀取不套用）／RC-2、RC-3a、RC-3b | `extension/content.js:refresh`、`extension/content.js:finish` |
 | CF-3 | 支援頁面、提示框 | 啟用後 SPA 換頁、開關提示框及讓網站更新內容，再還原 | 新出現的內容會被處理；還原精確回到網站最新原文，不覆蓋網站更新過的內容。 | 還原後擴充功能留下的中文節點數為 0；依替換紀錄與網站最新原文逐節點比對，排除網站原有中文。 | [live-coverage](../tests/w11/live-coverage.test.cjs) InterT65；[tooltip-race](../tests/w11/tooltip-race.test.cjs) InterT10、InterT20、InterT72；[review6](../tests/w11/review6.test.cjs) InterT10／RC-5 | `extension/content.js:refresh`、`extension/content.js:finish` |
 | CF-4 | `/abilities`、技能詳情、build 編輯器 | 檢查技能卡、詳情與天賦提示框 | 可辨識的名稱及描述顯示繁體中文，並涵蓋技能卡、詳情及提示框。 | 618 筆候選中，名稱翻譯至少 494 筆、描述至少 487 筆；來源 SYP-804 留言 13861 的 astra review，舊版基準 618。舊版 618 與新版 494／487 的差距是已知缺口；此門檻以最新驗收值為準，更新須附證據。 | [live-coverage](../tests/w11/live-coverage.test.cjs) InterT60、InterT62；[build-tooltip](../tests/w11/build-tooltip.test.cjs) InterT70；[dom-integration](../tests/w11/dom-integration.test.cjs) InterT10／RC-6 | `extension/adapters.js:scan`、`extension/provider.js:resolve`、`extension/content.js:translateApproved` |
 | CF-5 | 支援頁面 | 分別使網站 Talent Tree Patch 版本、路徑或資料四欄 identity（`schemaVersion`、`gameVersion`、`sourceCommit`、`textBatch`）不符，並測試同英文名多筆 | 頁面級版本、路徑或資料 identity 不符時停用整頁翻譯並還原；項目級同名同描述歧義只令該項保留原文、不報錯，其他有效結果逐筆不變。 | 不符情境翻譯筆數為 0；逐筆比較其他正確翻譯，變動筆數為 0。 | [tooltip-race](../tests/w11/tooltip-race.test.cjs) InterT60；[dom-controller](../tests/w11/dom-controller.test.cjs) UnitT10、UnitT20、UnitT36、UnitT50、UnitT70；[build-tooltip](../tests/w11/build-tooltip.test.cjs) InterT65、InterT66；[release-dataset](../tests/w16/release-dataset.test.cjs) UnitT25／RC-7 | `extension/provider.js:verifySourceSnapshot`、`extension/provider.js:identify`、`extension/provider.js:sourceRoute` |
@@ -35,7 +35,7 @@
 
 可選補量：在 service worker DevTools Network 篩選 `darktide.tw-syuan.com`，每輪開始前 Clear 清空請求列表，讀底部摘要列 `transferred` 而非 `Resources`。冷測依前述清除資料、確認 IndexedDB、勾選 Disable cache；暖測保留資料並取消 Disable cache。記錄提示框前後累積值與差額，並分別標記冷暖與快取設定。本次未取得這些量測，不能推論無閃爍。
 
-build-tooltip InterT10 使用 UI 的 legacyFixture 受控資料；dom-controller UnitT30 覆蓋現行單檔讀取在途停用護欄，MV3 InterT10 驗證正常載入與切回，未涵蓋該在途對手例。實際按鈕在途切回尚需 RC-3b 真站補驗。
+build-tooltip InterT10 使用 UI 的 legacyFixture 受控資料；dom-controller UnitT30_關閉後舊讀取不得提交覆蓋現行單檔讀取在途停用護欄，MV3 InterT10 驗證正常載入與切回，未涵蓋該在途對手例。實際按鈕在途切回尚需 RC-3b 真站補驗。
 
 ## 本次驗收證據
 
@@ -50,4 +50,4 @@ build-tooltip InterT10 使用 UI 的 legacyFixture 受控資料；dom-controller
 ## 變更紀錄
 
 - 2026-12-04：建立文件，來源 SYP-810。
-- 2026-12-06：綁定現行檢查與 SYP-805 同版驗收證據；保留未覆蓋的真站補驗。
+- 2026-12-05：綁定現行檢查與 SYP-805 同版驗收證據；保留未覆蓋的真站補驗。
