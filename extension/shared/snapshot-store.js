@@ -610,9 +610,77 @@
     });
   }
 
+  function createReleaseStore({ indexedDB = globalThis.indexedDB } = {}) {
+    let database = null;
+    let pending = null;
+    let generation = 0;
+    function openDatabase() {
+      if (database) return Promise.resolve(database);
+      if (pending) return pending.promise;
+      if (!indexedDB || typeof indexedDB.open !== 'function') return Promise.reject(makeError('IndexedDB is unavailable', 'IDB_UNAVAILABLE'));
+      const current = { generation: ++generation, settled: false };
+      pending = current;
+      current.promise = new Promise((resolve, reject) => {
+        current.reject = reject;
+        let request;
+        try { request = indexedDB.open(DATABASE_NAME, 2); }
+        catch (error) { current.settled = true; pending = null; reject(makeError('IndexedDB could not be opened', 'IDB_UNAVAILABLE', error)); return; }
+        const rejectOpen = error => { if (current.settled) return; current.settled = true; if (pending === current) pending = null; reject(error); };
+        request.onupgradeneeded = () => {
+          if (current.settled || pending !== current || current.generation !== generation) { request.transaction.abort(); return; }
+          const db = request.result;
+          for (const name of Object.values(STORE_NAMES)) if (db.objectStoreNames.contains(name)) db.deleteObjectStore(name);
+          if (!db.objectStoreNames.contains('releaseManifests')) db.createObjectStore('releaseManifests', { keyPath: 'revision' });
+          if (!db.objectStoreNames.contains('releaseFiles')) db.createObjectStore('releaseFiles', { keyPath: 'key' });
+        };
+        request.onblocked = () => rejectOpen(makeError('IndexedDB upgrade is blocked', 'IDB_BLOCKED'));
+        request.onerror = () => rejectOpen(makeError('IndexedDB could not be opened', 'IDB_UNAVAILABLE', request.error));
+        request.onsuccess = () => {
+          const db = request.result;
+          if (current.settled || pending !== current || current.generation !== generation) { db.close(); return; }
+          current.settled = true; pending = null; database = db;
+          db.onversionchange = () => { db.close(); if (database === db) database = null; };
+          db.onclose = () => { if (database === db) database = null; };
+          resolve(db);
+        };
+      });
+      return current.promise;
+    }
+    function close() {
+      generation++;
+      if (database) database.close();
+      database = null;
+      if (pending) { const old = pending; pending = null; old.settled = true; old.reject(makeError('IndexedDB open was closed', 'IDB_CLOSED')); }
+    }
+    function revisionKey(revision) {
+      if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) fail('dataRevision is invalid', 'INVALID_REVISION');
+      return revision;
+    }
+    function fileKey(revision, path) {
+      revisionKey(revision);
+      if (typeof path !== 'string' || !/^domains\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.json$/.test(path)) fail('release path is invalid', 'INVALID_PATH');
+      return JSON.stringify([revision, path]);
+    }
+    async function access(storeName, mode, operation, key, value) {
+      const db = await openDatabase();
+      return runTransaction(db, [storeName], mode, 'release store', (tx, context) => {
+        const store = tx.objectStore(storeName);
+        const request = operation === 'get' ? store.get(key) : operation === 'put' ? store.put(value) : store.delete(key);
+        requestFailure(request, tx, context, 'release store');
+        request.onsuccess = () => { if (operation === 'get') context.setResult(requestResult(request) ?? null); };
+      });
+    }
+    async function readManifest(revision) { const row = await access('releaseManifests', 'readonly', 'get', revisionKey(revision)); return row === null ? null : row.manifest; }
+    async function writeManifest(revision, manifest) { revisionKey(revision); if (!isRecord(manifest)) fail('manifest must be an object'); return access('releaseManifests', 'readwrite', 'put', null, {revision, manifest}); }
+    async function readFile(revision, path) { const row = await access('releaseFiles', 'readonly', 'get', fileKey(revision, path)); return row === null ? null : bytes(row.bytes, 'file'); }
+    async function writeFile(revision, path, value) { return access('releaseFiles', 'readwrite', 'put', null, {key: fileKey(revision, path), bytes: bytes(value, 'file')}); }
+    async function deleteFile(revision, path) { return access('releaseFiles', 'readwrite', 'delete', fileKey(revision, path)); }
+    return Object.freeze({ readManifest, writeManifest, readFile, writeFile, deleteFile, close });
+  }
   return Object.freeze({
     DATABASE_NAME,
     STORE_NAMES,
-    createSnapshotStore
+    createSnapshotStore,
+    createReleaseStore
   });
 });

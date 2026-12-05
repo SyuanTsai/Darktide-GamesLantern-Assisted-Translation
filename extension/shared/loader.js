@@ -170,7 +170,7 @@
       response = await fetchImpl(url.href, {
         method: 'GET',
         mode: 'cors',
-        cache: 'no-cache',
+        cache: options.cache || 'no-cache',
         credentials: 'omit',
         redirect: 'error',
         signal
@@ -564,6 +564,67 @@
     const digest = await sha256(combined, cryptoApi);
     return Object.freeze({ ...validated, currentBytes: currentRaw, files: Object.freeze(copied), digest });
   }
+  // Only descriptors created here may authorize a file read. The private copy cannot be mutated by callers.
+  const verifiedReleases = new WeakMap();
+  function freezeRelease(value) {
+    if (value && typeof value === 'object') {
+      for (const child of Object.values(value)) freezeRelease(child);
+      Object.freeze(value);
+    }
+    return value;
+  }
+  function safeDomainPath(path) {
+    return typeof path === 'string' && /^domains\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.json$/.test(path)
+      && !path.split('/').some(segment => segment === '.' || segment === '..');
+  }
+  async function fetchRelease({ fetchImpl = globalThis.fetch, signal, gameVersion, cryptoApi = globalThis.crypto } = {}) {
+    return withDeadline(signal, async internalSignal => {
+      const versionBytes = await fetchJsonBytes(fetchImpl, fixedUrl('/version.json'), 'Web version.json', LIMITS.currentBytes, null, internalSignal);
+      const version = decodeJson(versionBytes, 'Web version.json');
+      const selectedVersion = gameVersion === undefined ? version?.game_version : gameVersion;
+      const pointer = selectWebRelease(version, selectedVersion);
+      if (selectedVersion === version.game_version && pointer.data_revision !== version.data_revision) fail('Web current revision mismatch');
+      const bytes = await fetchJsonBytes(fetchImpl, fixedUrl(pointer.manifest_path), 'Web manifest', WEB_MANIFEST_BYTES, null, internalSignal, { cache: 'default' });
+      if (await sha256(bytes, cryptoApi) !== pointer.manifest_sha256) fail('Web manifest SHA-256 mismatch');
+      const manifest = decodeJson(bytes, 'Web manifest');
+      if (!isObject(manifest) || manifest.schemaVersion !== '3.1.0') fail('Web manifest schemaVersion must be 3.1.0');
+      if (manifest.gameVersion !== selectedVersion || manifest.dataRevision !== pointer.data_revision) fail('Web manifest identity mismatch');
+      const { dataRevision, ...fields } = manifest;
+      if (await sha256(new TextEncoder().encode(JSON.stringify(fields, null, 2) + '\n'), cryptoApi) !== dataRevision) fail('Web manifest dataRevision hash mismatch');
+      const source = manifest.source;
+      if (!isObject(source) || source.repository !== 'SyuanTsai/DarkTide-Source-Data'
+        || typeof source.commit !== 'string' || !/^[a-f0-9]{40}$/.test(source.commit)
+        || typeof source.dataSchemaVersion !== 'string' || !source.dataSchemaVersion
+        || typeof source.textBatch !== 'string' || !source.textBatch || !Array.isArray(manifest.files)) fail('Web manifest source or files are invalid');
+      const rows = new Map();
+      for (const row of manifest.files) {
+        if (!isObject(row) || typeof row.kind !== 'string' || !safeDomainPath(row.path)
+          || !Number.isSafeInteger(row.sizeBytes) || row.sizeBytes < 1 || row.sizeBytes > WEB_WEAPON_FILE_BYTES
+          || !isSha256(row.sha256)) fail('Web manifest file path, size or SHA-256 is invalid');
+        if (rows.has(row.path)) fail('Web manifest has duplicate path');
+        rows.set(row.path, { sizeBytes: row.sizeBytes, sha256: row.sha256 });
+      }
+      for (let i = 1; i < manifest.files.length; i++) {
+        if (manifest.files[i - 1].path > manifest.files[i].path) fail('Web manifest file path order is invalid');
+      }
+      const release = Object.freeze({ manifest: freezeRelease(manifest) });
+      verifiedReleases.set(release, { dataRevision, rows });
+      return release;
+    }, CURRENT_TIMEOUT_MS);
+  }
+  async function fetchReleaseFile({ release, path, fetchImpl = globalThis.fetch, signal, cryptoApi = globalThis.crypto } = {}) {
+    const verified = release && verifiedReleases.get(release);
+    if (!verified) fail('release must be verified by this loader');
+    if (!safeDomainPath(path) || !verified.rows.has(path)) fail('release file path is invalid or undeclared');
+    const row = verified.rows.get(path);
+    return withDeadline(signal, async internalSignal => {
+      const bytes = await fetchJsonBytes(fetchImpl, fixedUrl('/data/' + verified.dataRevision + '/' + path), 'Web release file', row.sizeBytes, null, internalSignal, { cache: 'default', allow404: true });
+      if (bytes === null) fail('Web release file HTTP status is not 200: 404', 'RELEASE_FILE_NOT_FOUND');
+      if (bytes.length !== row.sizeBytes) fail('Web release file size mismatch');
+      if (await sha256(bytes, cryptoApi) !== row.sha256) fail('Web release file SHA-256 mismatch');
+      return { bytes, document: decodeJson(bytes, 'Web release file') };
+    }, CURRENT_TIMEOUT_MS);
+  }
   async function fetchCurrent({ fetchImpl = globalThis.fetch, signal } = {}) {
     return withDeadline(signal, async internalSignal => {
       const currentBytes = await fetchJsonBytes(fetchImpl, fixedUrl('/source-data/current.json'), 'current', LIMITS.currentBytes, null, internalSignal);
@@ -595,5 +656,5 @@
   async function verifyStoredSnapshot({ currentBytes, files, cryptoApi = globalThis.crypto } = {}) {
     return inspectRaw({ currentBytes, files, cryptoApi });
   }
-  return Object.freeze({ ORIGIN, CURRENT_URL, CATEGORIES, LIMITS, fetchCurrent, downloadSnapshot, verifyStoredSnapshot, sameIdentity });
+  return Object.freeze({ ORIGIN, CURRENT_URL, CATEGORIES, LIMITS, fetchCurrent, fetchRelease, fetchReleaseFile, downloadSnapshot, verifyStoredSnapshot, sameIdentity });
 });
