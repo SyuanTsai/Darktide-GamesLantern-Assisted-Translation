@@ -8,6 +8,42 @@ const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
 const GAME_ORIGIN = 'https://darktide.gameslantern.com';
 const IDENTITY = Object.freeze({ untrusted: true });
 
+// Scenario: Given trusted callers provide malformed release messages or foreign URLs.
+// Purpose: Reject invalid envelopes before any coordinator or network operation.
+test('UnitT05_ReleaseMessagesRejectUnsafePathsAndUnknownFields', () => {
+  let calls = 0;
+  const handler = workerApi.createMessageHandler({ runtime: { id: EXTENSION_ID }, coordinator: { getSnapshot() {} },
+    releaseCoordinator: { getReleaseIndex() { calls++; }, getReleaseFile() { calls++; } } });
+  for (const message of [
+    { type: 'W10_GET_RELEASE_INDEX', domain: 'unknown' },
+    { type: 'W10_GET_RELEASE_INDEX' },
+    { type: 'W10_GET_RELEASE_INDEX', domain: 'skills', active: 1 },
+    { type: 'W10_GET_RELEASE_INDEX', domain: 'skills', manual: 'true' },
+    { type: 'W10_GET_RELEASE_INDEX', domain: 'skills', gameVersion: '1.bad' },
+    { type: 'W10_GET_RELEASE_INDEX', domain: 'skills', url: 'https://evil.invalid/' },
+    { type: 'W10_GET_RELEASE_FILE', dataRevision: 'a'.repeat(64), path: 'https://evil.invalid/a.json' },
+    { type: 'W10_GET_RELEASE_FILE', dataRevision: 'a'.repeat(64), path: 'domains/../a.json' },
+    { type: 'W10_GET_RELEASE_FILE', dataRevision: 'bad', path: 'domains/a.json' },
+    { type: 'W10_GET_RELEASE_FILE', dataRevision: 'a'.repeat(64), path: 'domains/a.json', active: true }
+  ]) { let result; assert.equal(handler(message, gameSender(), x => result = x), false); assert.equal(result.error.code, 'INVALID_MESSAGE'); }
+  assert.equal(calls, 0);
+});
+
+// Scenario: Given a valid message without an injected coordinator or with a coordinator rejection.
+// Purpose: Surface structured dependency and individual file error codes without invoking v1.
+test('UnitT06_ReleaseMessageReportsDependencyAndFileErrors', async () => {
+  const message = { type: 'W10_GET_RELEASE_FILE', dataRevision: 'a'.repeat(64), path: 'domains/a.json' };
+  const missing = workerApi.createMessageHandler({ runtime: { id: EXTENSION_ID }, coordinator: { getSnapshot() {} } });
+  let response; assert.equal(missing(message, gameSender(), value => { response = value; }), false);
+  assert.equal(response.error.code, 'DEPENDENCY_UNAVAILABLE');
+  for (const code of ['RELEASE_FILE_NOT_FOUND', 'TIMEOUT', 'RELEASE_FILE_JSON_INVALID', 'RELEASE_FILE_HASH_MISMATCH', 'RELEASE_FILE_SIZE_MISMATCH']) {
+    const handler = workerApi.createMessageHandler({ runtime: { id: EXTENSION_ID }, coordinator: { getSnapshot() {} },
+      releaseCoordinator: { async getReleaseFile() { throw Object.assign(new Error('test'), { code }); } } });
+    const result = await new Promise(resolve => handler(message, gameSender(), resolve));
+    assert.equal(result.error.code, code);
+  }
+});
+
 function gameSender(overrides = {}) {
   return {
     id: EXTENSION_ID,

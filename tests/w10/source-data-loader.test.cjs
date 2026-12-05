@@ -553,6 +553,45 @@ function syp805Fetch(routes) {
     return { status: response.status, ok: response.ok, redirected: false, url, headers: response.headers, body: response.body };
   } };
 }
+// Scenario: Given individually damaged release files, When requests cross the worker boundary.
+// Purpose: Preserve distinct size, digest, and JSON errors including oversized streamed responses.
+test('UnitT00_SYP805_release_file_errors_survive_worker_boundary', async () => {
+  const worker = require('../../extension/shared/service-worker.js');
+  const sender = { id: 'extension-id', origin: 'chrome-extension://extension-id', url: 'chrome-extension://extension-id/test.html' };
+  const path = 'domains/skills-index.json';
+  for (const fault of ['short', 'long', 'hash', 'json']) {
+    const invalid = '{';
+    const web = syp805Web({ editManifest(m) {
+      const row = m.files.find(x => x.path === path);
+      if (fault === 'hash') row.sha256 = '0'.repeat(64);
+      if (fault === 'json') { row.sizeBytes = Buffer.byteLength(invalid); row.sha256 = createHash('sha256').update(invalid).digest('hex'); }
+    } });
+    const transport = syp805Fetch(web.routes);
+    const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+    const route = web.routes[web.manifestPath.replace('manifest.json', path)];
+    if (fault === 'short') route.body = 'x';
+    if (fault === 'long') route.body += 'x';
+    if (fault === 'json') route.body = invalid;
+    const handler = worker.createMessageHandler({ runtime: { id: sender.id }, coordinator: { getSnapshot() {} },
+      releaseCoordinator: { async getReleaseFile({ path: requested }) { const result = await loader.fetchReleaseFile({ release, path: requested, ...transport, cryptoApi: webcrypto }); return { dataRevision: release.manifest.dataRevision, path: requested, bytes: result.bytes }; } } });
+    const result = await new Promise(resolve => handler({ type: 'W10_GET_RELEASE_FILE', dataRevision: release.manifest.dataRevision, path }, sender, resolve));
+    assert.equal(result.error.code, fault === 'hash' ? 'RELEASE_FILE_HASH_MISMATCH' : fault === 'json' ? 'RELEASE_FILE_JSON_INVALID' : 'RELEASE_FILE_SIZE_MISMATCH');
+  }
+});
+
+// Scenario: Given a previously verified manifest and cached bytes after a worker restart.
+// Purpose: Recompute the requested revision and file digest before reusing storage.
+test('UnitT00_SYP805_restores_and_reverifies_cached_release', async () => {
+  const web = syp805Web(); const transport = syp805Fetch(web.routes);
+  const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  const restored = await loader.restoreRelease({ manifest: structuredClone(release.manifest), dataRevision: release.manifest.dataRevision, cryptoApi: webcrypto });
+  const path = 'domains/skills-index.json';
+  const original = await loader.fetchReleaseFile({ release, path, ...transport, cryptoApi: webcrypto });
+  assert.deepEqual(await loader.verifyReleaseFile({ release: restored, path, bytes: original.bytes, cryptoApi: webcrypto }), original);
+  await assert.rejects(loader.verifyReleaseFile({ release: restored, path, bytes: new Uint8Array([1]), cryptoApi: webcrypto }), /size|SHA/);
+  const altered = structuredClone(release.manifest); altered.source.textBatch = 'tampered';
+  await assert.rejects(loader.restoreRelease({ manifest: altered, dataRevision: release.manifest.dataRevision, cryptoApi: webcrypto }), /hash/);
+});
 
 // Scenario: Given a verified release, When the caller asks for one declared file.
 // Purpose: SYP805 reads only the pointer and manifest initially, then exactly the requested file.

@@ -671,11 +671,140 @@
       });
     }
     async function readManifest(revision) { const row = await access('releaseManifests', 'readonly', 'get', revisionKey(revision)); return row === null ? null : row.manifest; }
+    async function readReleaseIdentity(revision) { const row = await access('releaseManifests', 'readonly', 'get', revisionKey(revision)); return row === null ? null : row.identity ?? null; }
     async function writeManifest(revision, manifest) { revisionKey(revision); if (!isRecord(manifest)) fail('manifest must be an object'); return access('releaseManifests', 'readwrite', 'put', null, {revision, manifest}); }
     async function readFile(revision, path) { const row = await access('releaseFiles', 'readonly', 'get', fileKey(revision, path)); return row === null ? null : bytes(row.bytes, 'file'); }
     async function writeFile(revision, path, value) { return access('releaseFiles', 'readwrite', 'put', null, {key: fileKey(revision, path), bytes: bytes(value, 'file')}); }
     async function deleteFile(revision, path) { return access('releaseFiles', 'readwrite', 'delete', fileKey(revision, path)); }
-    return Object.freeze({ readManifest, writeManifest, readFile, writeFile, deleteFile, close });
+    function controlKey(domain, gameVersion) {
+      if (!['skills', 'blessings', 'weapons'].includes(domain)
+        || (gameVersion !== undefined && (typeof gameVersion !== 'string' || !/^\d+(?:\.\d+){1,3}$/.test(gameVersion)))) fail('release scope is invalid', 'INVALID_SCOPE');
+      return 'control:' + JSON.stringify([domain, gameVersion ?? null]);
+    }
+    async function readReleaseState(domain, gameVersion) {
+      const key = controlKey(domain, gameVersion);
+      return await access('releaseManifests', 'readonly', 'get', key)
+        || { revision: key, generation: 0, activeRevision: null, lastSuccessAt: null, failureCount: 0, nextRetryAt: null };
+    }
+    function readControlRows(store, tx, ctx, done) {
+      const keys = store.getAllKeys(); requestFailure(keys, tx, ctx, 'list release control keys');
+      keys.onsuccess = () => {
+        const selected = requestResult(keys).filter(key => typeof key === 'string' && key.startsWith('control:'));
+        if (!selected.length) { done([]); return; }
+        const rows = []; let remaining = selected.length;
+        for (const key of selected) {
+          const request = store.get(key); requestFailure(request, tx, ctx, 'read release control');
+          request.onsuccess = () => { rows.push(requestResult(request)); if (--remaining === 0) done(rows); };
+        }
+      };
+    }
+    async function beginReleaseCheck(domain, attemptAt, gameVersion) {
+      const key = controlKey(domain, gameVersion), generationKey = 'generation:' + domain;
+      const db = await openDatabase();
+      return runTransaction(db, ['releaseManifests'], 'readwrite', 'begin release check', (tx, ctx) => {
+        const store = tx.objectStore('releaseManifests'), request = store.get(key);
+        requestFailure(request, tx, ctx, 'read release state');
+        request.onsuccess = () => {
+          const state = requestResult(request) || { revision: key, generation: 0, activeRevision: null, lastSuccessAt: null, failureCount: 0, nextRetryAt: null };
+          const generation = store.get(generationKey); requestFailure(generation, tx, ctx, 'read release generation');
+          generation.onsuccess = () => {
+            const next = (requestResult(generation)?.generation || 0) + 1;
+            state.generation = next; state.lastAttemptAt = attemptAt;
+            store.put({ revision: generationKey, generation: next }); store.put(state);
+            ctx.setResult({ generation: next, activeRevision: state.activeRevision });
+          };
+        };
+      });
+    }
+    async function activateRelease({ domain, gameVersion, checkToken, revision, manifest, identity = null, completedAt, files = [] }) {
+      revisionKey(revision); const key = controlKey(domain, gameVersion);
+      const acceptedKey = 'accepted:' + JSON.stringify([domain, manifest?.gameVersion ?? gameVersion ?? null]);
+      if (!isRecord(manifest) || !isRecord(checkToken) || !Array.isArray(files)) fail('release activation is invalid', 'INVALID_CHECK');
+      const prepared = files.map(file => ({ key: fileKey(revision, file.path), bytes: bytes(file.bytes, 'file') }));
+      const db = await openDatabase();
+      return runTransaction(db, ['releaseManifests', 'releaseFiles'], 'readwrite', 'activate release', (tx, ctx) => {
+        const store = tx.objectStore('releaseManifests'), fileStore = tx.objectStore('releaseFiles'), request = store.get(key);
+        requestFailure(request, tx, ctx, 'read release state');
+        request.onsuccess = () => {
+          const state = requestResult(request), accepted = store.get(acceptedKey);
+          requestFailure(accepted, tx, ctx, 'read accepted release generation');
+          accepted.onsuccess = () => {
+            const latest = requestResult(accepted);
+            if (!state || state.generation !== checkToken.generation) {
+              ctx.abort(makeError('release check is stale', 'STALE_CHECK')); return;
+            }
+            if ((latest?.generation || 0) > checkToken.generation) {
+              if (state.activeRevision !== null || !manifest.gameVersion
+                || typeof latest.activeRevision !== 'string' || !/^[a-f0-9]{64}$/.test(latest.activeRevision)) {
+                ctx.abort(makeError('release check is stale', 'STALE_CHECK')); return;
+              }
+              const chosen = store.get(latest.activeRevision); requestFailure(chosen, tx, ctx, 'read accepted release');
+              chosen.onsuccess = () => {
+                const row = requestResult(chosen);
+                if (!row || row.manifest?.gameVersion !== manifest.gameVersion || row.manifest?.dataRevision !== latest.activeRevision) {
+                  ctx.abort(makeError('accepted release is invalid', 'IDB_CORRUPT')); return;
+                }
+                Object.assign(state, { activeRevision: latest.activeRevision, activeGameVersion: manifest.gameVersion,
+                  lastSuccessAt: latest.completedAt, failureCount: 0, nextRetryAt: null });
+                store.put(state); ctx.setResult({ status: 'superseded', dataRevision: latest.activeRevision });
+              };
+              return;
+            }
+            Object.assign(state, { activeRevision: revision, activeGameVersion: manifest.gameVersion,
+              lastSuccessAt: completedAt, failureCount: 0, nextRetryAt: null });
+            store.put({ revision, manifest, identity }); store.put(state);
+            store.put({ revision: acceptedKey, generation: checkToken.generation, activeRevision: revision, completedAt });
+            for (const file of prepared) fileStore.put(file);
+            const keys = fileStore.getAllKeys();
+            requestFailure(keys, tx, ctx, 'list release files');
+            let values, paths;
+            function cleanup() {
+              if (!values || !paths) return;
+              for (const row of values) {
+                if (typeof row.revision !== 'string' || !row.revision.startsWith('control:') || row.revision === key
+                  || !manifest.gameVersion || row.activeGameVersion !== manifest.gameVersion) continue;
+                let scope; try { scope = JSON.parse(row.revision.slice('control:'.length)); } catch (_) { continue; }
+                if (scope[0] !== domain) continue;
+                Object.assign(row, { activeRevision: revision, lastSuccessAt: completedAt, failureCount: 0, nextRetryAt: null });
+                store.put(row);
+              }
+              const retained = new Set(values.filter(row => typeof row.revision === 'string' && row.revision.startsWith('control:') && row.activeRevision).map(row => row.activeRevision));
+              for (const fileKeyValue of paths) {
+                let revisionPart; try { revisionPart = JSON.parse(fileKeyValue)[0]; } catch (_) { continue; }
+                if (!retained.has(revisionPart)) fileStore.delete(fileKeyValue);
+              }
+              ctx.setResult(true);
+            }
+            readControlRows(store, tx, ctx, rows => { values = rows; cleanup(); });
+            keys.onsuccess = () => { paths = requestResult(keys); cleanup(); };
+          };
+        };
+      });
+    }
+    async function writeActiveFile(revision, path, value) {
+      const record = { key: fileKey(revision, path), bytes: bytes(value, 'file') }, db = await openDatabase();
+      return runTransaction(db, ['releaseManifests', 'releaseFiles'], 'readwrite', 'cache active release file', (tx, ctx) => {
+        readControlRows(tx.objectStore('releaseManifests'), tx, ctx, rows => {
+          const active = rows.some(row => row && row.activeRevision === revision);
+          if (active) tx.objectStore('releaseFiles').put(record);
+          ctx.setResult(active);
+        });
+      });
+    }
+    async function failReleaseCheck({ domain, gameVersion, checkToken, nextRetryAt }) {
+      const key = controlKey(domain, gameVersion), db = await openDatabase();
+      return runTransaction(db, ['releaseManifests'], 'readwrite', 'fail release check', (tx, ctx) => {
+        const store = tx.objectStore('releaseManifests'), request = store.get(key);
+        requestFailure(request, tx, ctx, 'read release state');
+        request.onsuccess = () => {
+          const state = requestResult(request);
+          if (!state || state.generation !== checkToken.generation || state.activeRevision !== checkToken.activeRevision) { ctx.setResult(false); return; }
+          state.failureCount++; state.nextRetryAt = nextRetryAt; store.put(state); ctx.setResult(true);
+        };
+      });
+    }
+    return Object.freeze({ readManifest, readReleaseIdentity, writeManifest, readFile, writeFile, deleteFile, readReleaseState,
+      beginReleaseCheck, activateRelease, failReleaseCheck, writeActiveFile, close });
   }
   return Object.freeze({
     DATABASE_NAME,

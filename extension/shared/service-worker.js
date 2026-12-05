@@ -31,6 +31,8 @@ if (typeof importScripts === 'function' && typeof module === 'undefined') {
 
   const MESSAGE_TYPE = 'W10_GET_SNAPSHOT';
   const FILE_MESSAGE_TYPE = 'W10_GET_SNAPSHOT_FILE';
+  const RELEASE_INDEX_MESSAGE_TYPE = 'W10_GET_RELEASE_INDEX';
+  const RELEASE_FILE_MESSAGE_TYPE = 'W10_GET_RELEASE_FILE';
   // 32 MiB base64 約 42.7 MiB；預留 1 MiB 包裝仍低於 64 MiB。
   if (4 * Math.ceil(loaderApi.LIMITS.fileBytes / 3) + 1024 * 1024 >= 64 * 1024 * 1024) throw new Error('message limit exceeded');
   const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -117,7 +119,7 @@ if (typeof importScripts === 'function' && typeof module === 'undefined') {
         sizes: Object.fromEntries(loaderApi.CATEGORIES.map(k => [k, snapshot.files[k].byteLength])) } : null };
   }
 
-  function createMessageHandler({ runtime, coordinator } = {}) {
+  function createMessageHandler({ runtime, coordinator, releaseCoordinator } = {}) {
     if (!runtime || typeof runtime.id !== 'string' || !coordinator || typeof coordinator.getSnapshot !== 'function') {
       throw new TypeError('W10 message handler requires runtime and coordinator');
     }
@@ -126,6 +128,34 @@ if (typeof importScripts === 'function' && typeof module === 'undefined') {
       if (!trustedSender(sender, runtime.id)) {
         sendResponse(errorResponse('UNTRUSTED_SENDER'));
         return false;
+      }
+      if (message && (message.type === RELEASE_INDEX_MESSAGE_TYPE || message.type === RELEASE_FILE_MESSAGE_TYPE)) {
+        const isIndex = message.type === RELEASE_INDEX_MESSAGE_TYPE;
+        const safePath = path => typeof path === 'string'
+          && /^domains\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.json$/.test(path)
+          && !path.split('/').some(part => part === '.' || part === '..');
+        if (isIndex ? (!exactKeys(message, ['type', 'domain'], ['active', 'manual', 'gameVersion'])
+          || !['skills', 'blessings', 'weapons'].includes(message.domain)
+          || (message.active !== undefined && typeof message.active !== 'boolean')
+          || (message.manual !== undefined && typeof message.manual !== 'boolean')
+          || (message.gameVersion !== undefined && (typeof message.gameVersion !== 'string' || !/^\d+(?:\.\d+){1,3}$/.test(message.gameVersion))))
+          : (!exactKeys(message, ['type', 'dataRevision', 'path'], [])
+          || typeof message.dataRevision !== 'string' || !/^[a-f0-9]{64}$/.test(message.dataRevision) || !safePath(message.path))) {
+          sendResponse(errorResponse('INVALID_MESSAGE')); return false;
+        }
+        if (!releaseCoordinator || typeof releaseCoordinator[isIndex ? 'getReleaseIndex' : 'getReleaseFile'] !== 'function') {
+          sendResponse(errorResponse('DEPENDENCY_UNAVAILABLE')); return false;
+        }
+        Promise.resolve().then(() => isIndex
+          ? releaseCoordinator.getReleaseIndex({ domain: message.domain, active: message.active === undefined ? true : message.active,
+            manual: message.manual === true, gameVersion: message.gameVersion })
+          : releaseCoordinator.getReleaseFile({ dataRevision: message.dataRevision, path: message.path }))
+          .then(result => {
+            if (isIndex) return sendResponse({ ok: true, result: { ...result,
+              files: result.files.map(file => ({ path: file.path, bytes: bytesToBase64(file.bytes) })) } });
+            return sendResponse({ ok: true, dataRevision: result.dataRevision, path: result.path, bytes: bytesToBase64(result.bytes) });
+          }).catch(error => sendResponse(errorResponse(error && error.code ? String(error.code) : 'UPDATE_FAILED')));
+        return true;
       }
       const isFile = message && message.type === FILE_MESSAGE_TYPE;
       if (isFile ? (!exactKeys(message, ['type', 'category', 'identity', 'digest'], [])
@@ -148,6 +178,6 @@ if (typeof importScripts === 'function' && typeof module === 'undefined') {
     };
   }
 
-  return Object.freeze({ MESSAGE_TYPE, FILE_MESSAGE_TYPE, createMessageHandler, serializeResult, trustedSender,
+  return Object.freeze({ MESSAGE_TYPE, FILE_MESSAGE_TYPE, RELEASE_INDEX_MESSAGE_TYPE, RELEASE_FILE_MESSAGE_TYPE, createMessageHandler, serializeResult, trustedSender,
     supportedGamePath });
 });

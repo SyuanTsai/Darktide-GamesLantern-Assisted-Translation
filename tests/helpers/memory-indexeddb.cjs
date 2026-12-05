@@ -1,6 +1,6 @@
 // Minimal transactional IndexedDB test double. Requests are asynchronous and transactions
 // serialize; readwrite maps are committed together or discarded on abort.
-function memoryIndexedDB() {
+function memoryIndexedDB({ onOperation = () => {} } = {}) {
   const databases = new Map();
   return { databases, open(name, version = 1) {
     const request = {};
@@ -21,7 +21,7 @@ function memoryIndexedDB() {
                 function schedule(action) { const req = {}; jobs.push(() => { req.result = action(); req.onsuccess?.(); }); return req; }
                 return {
                   get: key => schedule(() => structuredClone(working.get(k).get(key))),
-                  getAll: () => schedule(() => structuredClone([...working.get(k).values()])),
+                  getAll: () => { onOperation(k, 'getAll'); return schedule(() => structuredClone([...working.get(k).values()])); },
                   getAllKeys: () => schedule(() => [...working.get(k).keys()]),
                   put: value => { const copy = structuredClone(value); return schedule(() => { working.get(k).set(copy[keyPaths.get(k)], copy); return copy[keyPaths.get(k)]; }); },
                   delete: key => schedule(() => working.get(k).delete(key))
