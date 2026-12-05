@@ -61,9 +61,10 @@ test('InterT10_panelShowsManifestDataAndAppliedCountBeforeAndAfterLoad', async (
     assert.equal(p.text('[data-w11-applied-count]'), '本頁已辨識 0 處');
     p.release(); await p.entry.startPromise;
     // When: the verified data is released. Then: both fields change at one applied location.
-    assert.notEqual(nameElement.textContent, 'Example');
-    assert.notEqual(descriptionElement.textContent, 'Complete English description.Second paragraph.');
-    assert.ok([...descriptionElement.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim()).length >= 2);
+    assert.equal(nameElement.textContent, '範例');
+    const translatedParagraphs = [...descriptionElement.childNodes]
+      .filter(n => n.nodeType === 3 && n.textContent.trim()).map(n => n.textContent);
+    assert.deepEqual(translatedParagraphs, ['完整中文描述。', '第二段。']);
     assert.doesNotMatch(anchor.textContent, /1\.13\.4|7\.8\.9|26101089|a{7}/);
     assert.equal(p.text('[data-w11-data-version]'), '資料 1.13.4');
     assert.equal(p.text('[data-w11-applied-count]'), '本頁已辨識 1 處');
