@@ -26,6 +26,28 @@ test('UnitT20_同名候選讀取失敗時不翻譯', async () => {
   assert.equal(await r.findSkill({structure:'gameslantern-ability-card-v1',name:'Example',description:'Complete English description.\n\nSecond paragraph.'}),null);
   assert.deepEqual(f.calls,['domains/skills/0.json','domains/skills/1.json']);
 });
+// Given: two uniquely resolvable skills. When: only Other gains an exact duplicate.
+// Then: Other is rejected without affecting Example's complete result.
+test('UnitT25_同名同描述歧義只影響該項', async () => {
+  const example = {structure:'gameslantern-ability-card-v1',name:'Example',description:'Complete English description.\n\nSecond paragraph.'};
+  const other = {structure:'gameslantern-ability-card-v1',name:'Other',description:'Other English description.'};
+  async function resolve(duplicate) {
+    const f = setup(), item = f.docs['domains/skills/1.json'].items[0];
+    item.name = {...item.name, zh:'其他'};
+    item.official = {en:other.description, zh:'其他說明。'};
+    f.indexes.skills.items[1].name = item.name;
+    if (duplicate) {
+      f.indexes.skills.items.push({...f.indexes.skills.items[1], id:'duplicate-other', path:'domains/skills/duplicate.json'});
+      f.docs['domains/skills/duplicate.json'] = {...f.docs['domains/skills/1.json'], items:[{...structuredClone(item), id:'duplicate-other'}]};
+    }
+    const r = createReleaseDatasetResolver({client:f.client}); await r.initialize('skills');
+    return {example:await r.findSkill(example), other:await r.findSkill(other)};
+  }
+  const before = await resolve(false), after = await resolve(true);
+  assert.ok(before.example); assert.ok(before.other);
+  assert.equal(after.other, null);
+  assert.deepEqual(after.example, before.example);
+});
 // Scenario: more than five name candidates. Purpose: fail closed without downloading any detail.
 test('UnitT30_技能候選超過上限不讀明細', async () => {
   const f=setup(); f.indexes.skills.items=Array.from({length:6},(_,i)=>({...f.indexes.skills.items[0],id:String(i),path:`domains/skills/${i}.json`}));

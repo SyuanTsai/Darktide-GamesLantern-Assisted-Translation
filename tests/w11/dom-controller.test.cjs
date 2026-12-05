@@ -96,9 +96,22 @@ test('UnitT20_延遲完成不覆寫已變更內容', async () => {
 });
 // Scenario: translation is disabled while a read is pending. Purpose: old generation cannot write after re-enabling.
 test('UnitT30_關閉後舊讀取不得提交', async () => {
-  const pending = deferred(); const h = releaseHarness(() => pending.promise); const scan = h.controller.start();
-  await new Promise(resolve => setImmediate(resolve)); await h.controller.setEnabled(false); pending.resolve(h.model); await scan;
-  assert.equal(h.applied, 0); h.controller.dispose();
+  // Given: findSkill has entered a controlled pending read for an actual candidate.
+  const pending = deferred(), entered = deferred();
+  const h = releaseHarness(() => { entered.resolve(); return pending.promise; });
+  const scan = h.controller.start();
+  try {
+    await entered.promise;
+    assert.equal(h.applied, 0);
+    // When: the user disables translation before the successful result arrives.
+    await h.controller.setEnabled(false);
+    assert.equal(h.controller.getState().reason, 'disabled');
+    pending.resolve(h.model); await scan;
+    // Then: the old result is never applied and the page remains in original state.
+    assert.equal(h.applied, 0);
+    assert.equal(h.controller.getState().status, 'original');
+    assert.equal(h.controller.getState().reason, 'disabled');
+  } finally { pending.resolve(h.model); h.controller.dispose(); }
 });
 
 // Scenario: while translation is disabled, the user changes the route or the selected editor patch, then enables once.

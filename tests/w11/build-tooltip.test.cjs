@@ -16,7 +16,7 @@ async function page({ empty = false, mixed = false, failure = false, delayed = f
   const addEventListener = (name, callback) => { const callbacks = listeners.get(name) || new Set(); callbacks.add(callback); listeners.set(name, callbacks); };
   const removeEventListener = (name, callback) => listeners.get(name)?.delete(callback);
   const fire = (name, event) => { for (const callback of listeners.get(name) || []) callback(event); };
-  if (!empty && pathname === '/abilities') card({ name:'Example', descriptionHtml:'Complete English description.<br /><br />Second paragraph.' }, document);
+  const ability = !empty && pathname === '/abilities' ? card({ name:'Example', descriptionHtml:'Complete English description.<br /><br />Second paragraph.' }, document) : null;
   if (mixed) card({ name:'Example', descriptionHtml:'Different description.' }, document);
   let release, requests = 0, manifests = 0;
   const gate = delayed ? new Promise(resolve => { release = resolve; }) : Promise.resolve();
@@ -38,7 +38,7 @@ async function page({ empty = false, mixed = false, failure = false, delayed = f
   } };
   const entry = startPage({ document, location:document.location, chrome:{ runtime }, crypto:globalThis.crypto,
     addEventListener, removeEventListener }, { legacyFixture: true });
-  return { entry, document, snapshot, release, fire, requests:() => requests, manifests:() => manifests,
+  return { entry, document, ability, snapshot, release, fire, requests:() => requests, manifests:() => manifests,
     text: selector => entry.controls.querySelector(selector).textContent,
     visibleText: () => [...document.querySelectorAll('*')].map(element => element.textContent || '').join('\n'),
     visibleAttributes: () => [...document.querySelectorAll('*')].flatMap(element =>
@@ -50,10 +50,22 @@ async function page({ empty = false, mixed = false, failure = false, delayed = f
 test('InterT10_panelShowsManifestDataAndAppliedCountBeforeAndAfterLoad', async () => {
   const p = await page({ delayed:true });
   try {
+    // Given: the native card has two separate description text nodes.
+    const { anchor, nameElement, descriptionElement } = p.ability;
+    const original = anchor.outerHTML;
+    assert.equal(nameElement.textContent, 'Example');
+    assert.equal(descriptionElement.textContent, 'Complete English description.Second paragraph.');
+    assert.equal([...descriptionElement.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim()).length, 2);
     assert.equal(p.text('[data-w11-extension-version]'), '擴充功能 v7.8.9');
     assert.equal(p.text('[data-w11-data-version]'), '資料：尚未載入');
     assert.equal(p.text('[data-w11-applied-count]'), '本頁已辨識 0 處');
     p.release(); await p.entry.startPromise;
+    // When: the verified data is released. Then: both fields change at one applied location.
+    assert.equal(nameElement.textContent, '範例');
+    const translatedParagraphs = [...descriptionElement.childNodes]
+      .filter(n => n.nodeType === 3 && n.textContent.trim()).map(n => n.textContent);
+    assert.deepEqual(translatedParagraphs, ['完整中文描述。', '第二段。']);
+    assert.doesNotMatch(anchor.textContent, /1\.13\.4|7\.8\.9|26101089|a{7}/);
     assert.equal(p.text('[data-w11-data-version]'), '資料 1.13.4');
     assert.equal(p.text('[data-w11-applied-count]'), '本頁已辨識 1 處');
     assert.match(p.text('[data-w11-extension-version]'), /v7\.8\.9/);
@@ -65,6 +77,7 @@ test('InterT10_panelShowsManifestDataAndAppliedCountBeforeAndAfterLoad', async (
     assert.equal(p.manifests(), 1); assert.equal(p.requests(), 5);
     await p.entry.controller.setEnabled(false);
     assert.equal(p.text('[data-w11-applied-count]'), '本頁已辨識 0 處');
+    assert.equal(anchor.outerHTML, original);
     assert.equal(p.text('[role="status"]'), '已切回原站內容。');
   } finally { p.release(); p.entry.dispose(); }
 });
