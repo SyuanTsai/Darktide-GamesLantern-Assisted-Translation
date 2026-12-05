@@ -158,5 +158,87 @@
     return Object.freeze({ resolve, loadPinnedSnapshotForReading: getPinnedSnapshot, getViewModels, retryFailedSnapshot });
   }
 
-  return Object.freeze({ createProductionDatasetResolver, parseNativeEvidence });
+  function createReleaseDatasetResolver({ client, presentationApi: presentation = presentationApi } = {}) {
+    if (!client || typeof client.initialize !== 'function' || typeof client.getFile !== 'function') throw new TypeError('release client is required');
+    const states = new Map();
+    async function initialize(domain, options) {
+      const result = await client.initialize(domain, options);
+      if (result?.status === 'ready' && Array.isArray(result.index?.items) && Array.isArray(result.terms?.items)) states.set(domain, result);
+      return result;
+    }
+    async function state(domain) {
+      if (!states.has(domain)) await initialize(domain);
+      return states.get(domain);
+    }
+    function snapshot(base, skills = [], weapons = [], blessings = []) {
+      return { identity: base.identity, documents: { skills: {items:skills}, weapons: {items:weapons}, blessings: {items:blessings}, terms:base.terms } };
+    }
+    function sameName(a, b) { return presentation.visibleText(a) === presentation.visibleText(b); }
+    async function getDetail(row, category) {
+      const doc = await client.getFile(row.path);
+      if (doc?.category !== category || !Array.isArray(doc.items)) throw new TypeError('invalid detail category');
+      const item = doc.items.find(value => value.id === row.id);
+      if (!item || !sameName(item.name?.en, row.name?.en) || item.name?.zh !== row.name?.zh
+        || (category === 'skills' && (item.source?.text?.keys?.name ?? null) !== (row.sourceNameKey ?? null))
+        || (category === 'weapons' && (item.values?.family !== row.family || item.values?.mark !== row.mark))) throw new TypeError('index and detail disagree');
+      return doc;
+    }
+    async function findSkill(observation) {
+      const base = await state('skills');
+      if (!base) return null;
+      const rows = base.index.items.filter(row => sameName(row.name?.en, observation?.name));
+      if (!rows.length || rows.length > 5) return null;
+      try {
+        const details = await Promise.all(rows.map(row => getDetail(row, 'skills')));
+        const names = base.index.items.map(row => ({name:row.name, sourceNameKey:row.sourceNameKey}));
+        const models = details.flatMap((doc, i) => presentation.buildSkillViewModels({ ...snapshot(base,
+          [doc.items.find(item => item.id === rows[i].id)]), skillNames:names }));
+        const matches = presentation.findMatchingModels(models, observation, presentation.matchesSkillObservation);
+        return matches.length === 1 ? matches[0] : null;
+      } catch (_) { return null; }
+    }
+    async function findWeapon(observation) {
+      const base = await state('weapons');
+      if (!base) return null;
+      const title = presentation.visibleText(observation?.title);
+      const rows = base.index.items.filter(row => title.includes(presentation.visibleText(row.name?.en)) && presentation.visibleText(row.name?.en));
+      const paths = [...new Set(rows.map(row => row.path))];
+      if (!paths.length || paths.length > 2) return null;
+      try {
+        const docs = await Promise.all(paths.map(path => getDetail(rows.find(row => row.path === path), 'weapons')));
+        for (let i = 0; i < paths.length; i += 1) {
+          const expected = base.index.items.filter(row => row.path === paths[i]);
+          if (docs[i].items.length !== expected.length || expected.some(row => !docs[i].items.some(item => item.id === row.id))) return null;
+        }
+        const weapons = docs.flatMap(doc => doc.items);
+        for (const item of weapons) {
+          const row = base.index.items.find(entry => entry.id === item.id && paths.includes(entry.path));
+          if (!row || !sameName(item.name?.en,row.name?.en) || item.values?.family !== row.family || item.values?.mark !== row.mark) return null;
+        }
+        const blessings = await state('blessings');
+        if (!blessings) return null;
+        const knownBlessings = blessings.index.items.map(row => ({id:row.id,name:row.name,key:row.id}));
+        const families = presentation.buildWeaponFamilyViewModels(snapshot(base, [], weapons, knownBlessings));
+        const pairs = families.flatMap(family => family.marks.map(mark => ({family,mark})));
+        const matches = presentation.findMatchingModels(pairs.map(pair => pair.mark), observation, presentation.matchesWeaponObservation);
+        return matches.length === 1 ? pairs.find(pair => pair.mark === matches[0]) : null;
+      } catch (_) { return null; }
+    }
+    function getBlessingOptions() { return states.get('blessings')?.index.items ?? []; }
+    async function getBlessingModels(path) {
+      const base = await state('blessings');
+      const row = base?.index.items.find(item => item.path === path);
+      if (!row) return [];
+      try {
+        const doc = await getDetail(row, 'blessings');
+        const weapons = await state('weapons');
+        if (!weapons) return [];
+        const knownWeapons = weapons.index.items.map(item => ({id:item.id,name:item.name,key:item.id,values:{family:item.family,mark:item.mark}}));
+        return presentation.buildBlessingViewModels(snapshot(base, [], knownWeapons, doc.items.filter(item => item.id === row.id)));
+      } catch (_) { return []; }
+    }
+    return Object.freeze({ initialize, findSkill, findWeapon, getBlessingOptions, getBlessingModels });
+  }
+
+  return Object.freeze({ createProductionDatasetResolver, createReleaseDatasetResolver, parseNativeEvidence });
 });

@@ -64,3 +64,133 @@ test('InterT05_實際控制器重掃勘誤與結構變更', async () => {
   await controller.setEnabled(false); assert.equal(descendants(container,n=>n.tagName==='MARK').length,0); controller.dispose();
  }
 });
+
+{
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { snapshot } = require('../helpers/source-data-display.cjs');
+const presentation = require('../../extension/shared/presentation.js');
+const { createDomController } = require('../../extension/shared/dom-controller.js');
+function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
+function releaseHarness(findSkill) {
+  const data = snapshot(), model = presentation.buildSkillViewModels(data)[0];
+  const anchor = { isConnected: true }, slot = { anchor, identityKey: 'one', nameElement: { contains: () => true }, descriptionElement: { contains: () => true } };
+  let observation = { structure: 'gameslantern-ability-card-v1', name: model.nativeName, description: model.nativeDescription };
+  let applied = 0, restored = 0, patch = { status: 'absent' };
+  const document = { location: { pathname: '/abilities' }, querySelectorAll: () => [] };
+  const adapter = { selectedPatchLabel: () => patch, collectSkillSlots: () => [slot], collectWeaponSlots: () => [], observe: () => observation,
+    applySkill: () => { applied++; return { anchor, identityKey: slot.identityKey, changes: [{node:{isConnected:true,nodeValue:'zh'},writtenValue:'zh'}] }; }, restore: () => { restored++; } };
+  const releaseResolver = { initialize: async () => { if (document.location.pathname === '/weapon-blessing-traits') throw new Error('unexpected skills initialization'); return {status:'ready', identity:data.identity, dataRevision:'revision'}; }, findSkill: findSkill || (async () => model), findWeapon: async () => null };
+  const controller = createDomController({document, adapter, releaseResolver});
+  return {controller, model, slot, document, get applied() { return applied; }, get restored() { return restored; }, setObservation: v => { observation = v; }, setPatch: v => { patch = v; }};
+}
+// Scenario: a release resolver returns a unique matching skill. Purpose: translate without loading the legacy whole snapshot.
+test('UnitT10_單檔解析可獨立翻譯', async () => {
+  const h = releaseHarness(); await h.controller.start(); assert.equal(h.applied, 1); assert.equal(h.controller.getState().status, 'ready'); h.controller.dispose();
+});
+// Scenario: a tooltip changes while its first read is pending. Purpose: stale completion never writes into a reused anchor.
+test('UnitT20_延遲完成不覆寫已變更內容', async () => {
+  const pending = deferred(); const h = releaseHarness(() => pending.promise); const scan = h.controller.start();
+  await new Promise(resolve => setImmediate(resolve)); h.setObservation({structure:'gameslantern-ability-card-v1', name:'other', description:'other'}); pending.resolve(h.model); await scan;
+  assert.equal(h.applied, 0); h.controller.dispose();
+});
+// Scenario: translation is disabled while a read is pending. Purpose: old generation cannot write after re-enabling.
+test('UnitT30_關閉後舊讀取不得提交', async () => {
+  const pending = deferred(); const h = releaseHarness(() => pending.promise); const scan = h.controller.start();
+  await new Promise(resolve => setImmediate(resolve)); await h.controller.setEnabled(false); pending.resolve(h.model); await scan;
+  assert.equal(h.applied, 0); h.controller.dispose();
+});
+
+// Scenario: a slot object is reused with a different identity while its read is pending. Purpose: the old result cannot apply even if its text is unchanged.
+test('UnitT40_重用節點鍵變更不得套用舊結果', async () => {
+  const pending = deferred(); const h = releaseHarness(() => pending.promise); const scan = h.controller.start();
+  await new Promise(resolve => setImmediate(resolve)); h.slot.identityKey = 'two'; pending.resolve(h.model); await scan;
+  assert.equal(h.applied, 0); h.controller.dispose();
+});
+// Scenario: route changes while a single-file read is pending. Purpose: restore and stop instead of applying on the new route.
+test('UnitT50_路由改變阻止延遲套用', async () => {
+  const pending = deferred(); const h = releaseHarness(() => pending.promise); const scan = h.controller.start();
+  await new Promise(resolve => setImmediate(resolve)); h.document.location.pathname = '/build-editor'; pending.resolve(h.model); await scan;
+  assert.equal(h.applied, 0); assert.equal(h.controller.getState().reason, 'identity-changed'); h.controller.dispose();
+});
+
+
+// Scenario: a pending tooltip fails after a newer tooltip has already loaded. Purpose: the older failure does not suppress the newer translation.
+test('UnitT60_舊單檔失敗不影響新提示框', async () => {
+  const old = deferred(); let calls = 0; let h;
+  h = releaseHarness(() => ++calls === 1 ? old.promise : Promise.resolve(h.model));
+  const first = h.controller.start(); await new Promise(resolve => setImmediate(resolve));
+  h.slot.identityKey = 'two'; const second = h.controller.scan(); await second;
+  old.resolve(null); await first; assert.equal(h.applied, 1); assert.equal(h.controller.getState().status, 'ready'); h.controller.dispose();
+});
+// Scenario: the selected patch changes while a file is loading. Purpose: stop and reject the delayed result.
+test('UnitT70_版本選擇變更阻止延遲套用', async () => {
+  const pending = deferred(); const h = releaseHarness(() => pending.promise); const scan = h.controller.start();
+  await new Promise(resolve => setImmediate(resolve)); h.setPatch({status:'selected',label:'Changed'}); pending.resolve(h.model); await scan;
+  assert.equal(h.applied, 0); assert.equal(h.controller.getState().reason, 'patch-selection-changed'); h.controller.dispose();
+});
+
+
+// Scenario: a long abilities page has one visible and one offscreen card, then the user scrolls. Purpose: read only visible cards and continue after intersection.
+test('UnitT80_優先讀可見卡並於捲動後載入', async () => {
+  const data = snapshot(), model = presentation.buildSkillViewModels(data)[0]; let callback, reads = 0, scroll = false;
+  const view = {innerWidth:100, innerHeight:100, addEventListener(){}, removeEventListener(){}, IntersectionObserver: class {
+    constructor(cb){callback=cb;} observe(){} unobserve(){} disconnect(){}
+  }};
+  const anchors = [0,1].map(i => ({isConnected:true, getBoundingClientRect:() => ({top: i === 0 || scroll ? 10 : 200, bottom: i === 0 || scroll ? 30 : 220, left:10, right:30})}));
+  const slots=anchors.map((anchor,i)=>({anchor,identityKey:String(i),nameElement:{contains:()=>true},descriptionElement:{contains:()=>true}}));
+  const observation={structure:'gameslantern-ability-card-v1',name:model.nativeName,description:model.nativeDescription};
+  const document={location:{pathname:'/abilities'},defaultView:view,querySelectorAll:()=>[]};
+  const adapter={selectedPatchLabel:()=>({status:'absent'}),collectSkillSlots:()=>slots,collectWeaponSlots:()=>[],observe:()=>observation,
+    applySkill:slot=>({anchor:slot.anchor,identityKey:slot.identityKey,changes:[{node:{isConnected:true,nodeValue:'zh'},writtenValue:'zh'}]}),restore(){}};
+  const releaseResolver={initialize:async()=>({status:'ready',identity:data.identity}),findSkill:async()=>{reads++;return model;},findWeapon:async()=>null};
+  const controller=createDomController({document,adapter,releaseResolver}); await controller.start(); assert.equal(reads,1);
+  scroll=true; callback([{target:anchors[1],isIntersecting:true}]); await new Promise(resolve=>setImmediate(resolve)); assert.equal(reads,2); controller.dispose();
+});
+
+
+// Scenario: the independent blessing reader owns its page. Purpose: the DOM controller does not request the skills index or pin that domain.
+test('UnitT90_祝福閱讀器頁不載入技能索引', async () => {
+  let calls=0; const h=releaseHarness(async()=>{calls++;return null;}); h.document.location.pathname='/weapon-blessing-traits';
+  await h.controller.start(); assert.equal(calls,0); assert.equal(h.controller.getState().reason,'no-matching-presentation'); h.controller.dispose();
+});
+
+
+// Scenario: an already translated SPA navigates to the independent blessing reader. Purpose: restore and stop the prior page before the reader takes over.
+test('UnitT95_轉至祝福頁先還原先前翻譯', async () => {
+  const h=releaseHarness(); await h.controller.start(); h.document.location.pathname='/weapon-blessing-traits'; await h.controller.scan();
+  assert.equal(h.restored,1); assert.equal(h.controller.getState().reason,'identity-changed'); h.controller.dispose();
+});
+
+
+// Scenario: a translated build editor loses its selected patch. Purpose: restore the translation and stop until explicitly enabled again.
+test('UnitT97_編輯器已選版本消失即還原', async () => {
+  const h=releaseHarness(); h.document.location.pathname='/build-editor'; h.setPatch({status:'selected',label:'Patch A'}); await h.controller.start();
+  assert.equal(h.applied,1); h.setPatch({status:'absent'}); await h.controller.scan(); assert.equal(h.restored,1); assert.equal(h.controller.getState().reason,'patch-selection-changed'); h.controller.dispose();
+});
+// Scenario: a card resolves after its request while hundreds of peers share the page. Purpose: validate the live card in its local subtree rather than recollecting the whole page per result.
+test('UnitT98_單卡套用前只重查其父節點', async () => {
+  const data=snapshot(), model=presentation.buildSkillViewModels(data)[0]; const seen=[];
+  const parent={querySelectorAll:()=>[]}, anchor={isConnected:true,parentElement:parent};
+  const slot={anchor,identityKey:'one',nameElement:{contains:()=>true},descriptionElement:{contains:()=>true}};
+  const observation={structure:'gameslantern-ability-card-v1',name:model.nativeName,description:model.nativeDescription};
+  const document={location:{pathname:'/abilities'},querySelectorAll:()=>[],contains:node=>node===anchor};
+  const adapter={selectedPatchLabel:()=>({status:'absent'}),collectSkillSlots:scope=>{seen.push(scope);return [slot];},collectWeaponSlots:()=>[],observe:()=>observation,
+    applySkill:()=>({anchor,identityKey:'one',changes:[{node:{isConnected:true,nodeValue:'zh'},writtenValue:'zh'}]}),restore(){}};
+  const releaseResolver={initialize:async()=>({status:'ready',identity:data.identity}),findSkill:async()=>model,findWeapon:async()=>null};
+  const controller=createDomController({document,adapter,releaseResolver}); await controller.start();
+  assert.deepEqual(seen,[document,parent]); controller.dispose();
+});
+
+
+// Scenario: the editor tooltip appears before its patch control, then a single selected patch arrives. Purpose: preload only while absent and translate automatically once selection is known.
+test('UnitT99_編輯器等待唯一版本選擇再翻譯', async () => {
+  let reads=0; let h; h=releaseHarness(async()=>{reads++;return h.model;}); h.document.location.pathname='/build-editor';
+  await h.controller.start(); assert.equal(reads,0); assert.equal(h.applied,0); assert.equal(h.controller.getState().stopped,false);
+  h.setPatch({status:'selected',label:'Patch A'}); await h.controller.scan(); assert.equal(reads,1); assert.equal(h.applied,1); h.controller.dispose();
+});
+
+
+
+
+}

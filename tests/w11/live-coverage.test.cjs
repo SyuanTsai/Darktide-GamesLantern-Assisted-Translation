@@ -131,6 +131,33 @@ test('InterT60_allCapturedHtmlRunsFullControllerWithoutDependencies', async () =
     assert.equal(createHash('sha256').update(JSON.stringify(result.outputs[index])).digest('hex'), row.sha256, row.id + ' baseline text and HTML');
   }
 });
+// Scenario: Given the captured 618 abilities and an equivalent sharded skill index and set of verified detail documents.
+// Purpose: Preserve the 494 names, 487 descriptions, HTML, and text node restoration through the on-demand renderer.
+test('InterT62_按需單檔逐筆覆蓋與原站節點一致', async () => {
+  const { createDomController } = require('../../extension/shared/dom-controller.js');
+  const { createReleaseDatasetResolver } = require('../../extension/shared/production-dataset.js');
+  const { runInBatches } = require('../helpers/live-coverage.cjs');
+  const { items } = source.documents.skills;
+  const index = { items: items.map((item, position) => ({ id: item.id, name: item.name,
+    sourceNameKey: item.source?.text?.keys?.name ?? null, path: 'domains/skills/' + position + '.json' })) };
+  const details = new Map(index.items.map((entry, position) => [entry.path, items[position]]));
+  const initialized = [];
+  const client = {
+    async initialize(domain) {
+      initialized.push(domain);
+      return { status: 'ready', identity: source.identity, index, terms: source.documents.terms };
+    },
+    async getFile(path) { return { category: 'skills', items: [details.get(path)] }; }
+  };
+  const baseline = await runInBatches();
+  const outputs = await runInBatches(document => createDomController({
+    document, releaseResolver: createReleaseDatasetResolver({ client })
+  }));
+  assert.ok(initialized.length > 0 && initialized.every(domain => domain === 'skills'));
+  assert.equal(outputs.filter((output, position) => output.name !== fixture.rows[position].name).length, 494);
+  assert.equal(outputs.filter((output, position) => output.description !== surface(fixture.rows[position]).descriptionElement.textContent).length, 487);
+  assert.deepEqual(outputs, baseline);
+});
 // Scenario: the signed real card is replaced by fresh English DOM during SPA rendering.
 // Purpose: translate the new spans, toggle exactly, and restore them when the patch changes.
 test('InterT65_signedCardSpaToggleAndPatchChangeRestoreNewNodes', async () => {

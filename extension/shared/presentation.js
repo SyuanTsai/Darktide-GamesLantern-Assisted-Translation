@@ -25,7 +25,7 @@
 
   function buildSkillViewModels(snapshot) {
     const data = documents(snapshot);
-    return data ? data.skills.items.map(item => view.projectItem(item, data, { resolveDescription: true })) : [];
+    return data ? data.skills.items.map(item => view.projectItem(item, data, { resolveDescription: true, skillNames: snapshot.skillNames })) : [];
   }
 
   function buildBlessingViewModels(snapshot, context = {}) {

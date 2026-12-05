@@ -2,10 +2,57 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
 const { createNativeEvidenceProvider, isSupportedPage, serializeNativeSnapshot } = require('../../extension/shared/content-entry.js');
 const { collectSkillSlots, createDomAdapter } = require('../../extension/shared/dom-adapter.js');
 
 const GAME_ORIGIN = 'https://darktide.gameslantern.com';
+
+// Scenario: Given the real content entry with a verified blessing index and no native blessing observations.
+// Purpose: The official entry must use the new reader, and a selection must only load its declared file.
+test('InterT05_正式入口從祝福索引建立閱讀器並單獨讀取選擇', async () => {
+  const { createDocument } = require('../helpers/skill-dom.cjs');
+  const document = createDocument(GAME_ORIGIN + '/weapon-blessing-traits');
+  const identity = { gameVersion: '1.13.4' };
+  const readerPath = 'domains/blessings/test.json';
+  const calls = [];
+  const client = { initialize: async domain => { calls.push(domain); return { status: 'ready', identity }; } };
+  const resolver = {
+    initialize: client.initialize,
+    getBlessingOptions: () => [{ id: 'test', path: readerPath, name: { en: 'Test', zh: '測試祝福' } }],
+    async getBlessingModels(filePath) { calls.push(filePath); return []; }
+  };
+  let controllerOptions;
+  const modules = {
+    './client.js': { createReleaseClient: () => client, createW10Client: () => assert.fail('正式入口不可呼叫整包 client'), getStatusText: () => '' },
+    './production-dataset.js': { createReleaseDatasetResolver: ({ client: provided }) => { assert.equal(provided, client); return resolver; } },
+    './dom-controller.js': { createDomController: options => {
+      controllerOptions = options;
+      return { start: async () => {}, setEnabled: async () => {}, dispose() {} };
+    } }
+  };
+  const entryPath = require.resolve('../../extension/shared/content-entry.js');
+  const module = { exports: {} };
+  const source = fs.readFileSync(entryPath, 'utf8');
+  new Function('require', 'module', 'exports', source)(specifier => modules[specifier] || require(path.resolve(path.dirname(entryPath), specifier)), module, module.exports);
+  const events = document.defaultView;
+  const entry = module.exports.startPage({ document, location: document.location, chrome: { runtime: { getManifest: () => ({ version: '0.2.37' }) } },
+    addEventListener: events.addEventListener, removeEventListener: events.removeEventListener });
+  try {
+    await entry.startPromise;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof controllerOptions.releaseResolver?.initialize, 'function');
+    assert.deepEqual(calls, ['blessings']);
+    assert.match(entry.controls.querySelector('[data-w11-data-version]').textContent, /1\.13\.4/);
+    assert.match(entry.controls.textContent, /測試祝福/);
+    const select = entry.controls.querySelector('select');
+    select.value = '0';
+    select.fire('change');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['blessings', readerPath]);
+  } finally { entry.dispose(); }
+});
 
 function makeObservedAbilityCard(gapText = '\n') {
   const document = {

@@ -46,6 +46,43 @@ test('UnitT20_祝福原文五節勘誤與完整階級表', () => {
   assert.ok(detail.textContent.indexOf('效果內容') < detail.textContent.indexOf('條件內容'));
   reader.dispose();
 });
+// Scenario: Given only verified index rows, change a blessing selection before the first detail finishes.
+// Purpose: Fetch one selected path at a time and never paint an obsolete result after selection or disposal.
+test('UnitT25_祝福索引僅讀所選單檔且忽略過期回應', async () => {
+  const document = createDocument();
+  const models = p.buildBlessingViewModels(snapshot());
+  const options = [
+    { id: 'first', path: 'domains/blessings/first.json', name: { en: 'First', zh: '第一個' } },
+    { id: 'second', path: 'domains/blessings/second.json', name: { en: 'Second', zh: '第二個' } }
+  ];
+  const requests = [];
+  const pending = new Map();
+  const reader = a.createDomAdapter({ document }).createBlessingReader(options, path => {
+    requests.push(path);
+    return new Promise(resolve => pending.set(path, resolve));
+  });
+  const select = descendants(reader.element, n => n.tagName === 'SELECT')[0];
+  assert.deepEqual(select.children.map(option => option.textContent), ['選擇祝福', '第一個', '第二個']);
+  assert.deepEqual(requests, []);
+
+  select.value = '0'; select.fire('change');
+  select.value = '1'; select.fire('change');
+  await Promise.resolve();
+  assert.deepEqual(requests, options.map(row => row.path));
+  pending.get(options[1].path)(models.map(row => ({ ...row, translatedName: '第二個明細' })));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(reader.element.textContent, /第二個明細/);
+  pending.get(options[0].path)(models.map(row => ({ ...row, translatedName: '過期的明細' })));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(reader.element.textContent, /過期的明細/);
+
+  select.value = '0'; select.fire('change');
+  await Promise.resolve();
+  reader.dispose();
+  pending.get(options[0].path)(models.map(row => ({ ...row, translatedName: '關閉後的明細' })));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(reader.element.textContent, /關閉後的明細/);
+});
 // Scenario: matching skills have partial translations, or an unresolved zero-BR template. Purpose: preserve legacy fields and reject an unresolved new shape as a whole.
 test('UnitT30_技能部分覆寫與還原', () => {
   const document = createDocument(), dom = a.createDomAdapter({ document });

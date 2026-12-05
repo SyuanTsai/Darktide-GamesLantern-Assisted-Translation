@@ -38,7 +38,7 @@ function page({ empty = false, failed = false } = {}) {
   const runtime = { getManifest:() => ({ version:'0.2.37' }), sendMessage:() => { throw Error('unexpected transport'); } };
   const events = s.document.defaultView;
   const entry = mod.exports.startPage({ document:s.document, location:s.document.location, chrome:{ runtime },
-    crypto:globalThis.crypto, addEventListener:events.addEventListener, removeEventListener:events.removeEventListener });
+    crypto:globalThis.crypto, addEventListener:events.addEventListener, removeEventListener:events.removeEventListener }, { legacyFixture: true });
   return { ...s, parent, gate, entry, loads:() => loads, clients:() => clients,
     text:() => entry.controls.querySelector('[role="status"]').textContent,
     enable:() => entry.controls.querySelector('button').fire('click'),

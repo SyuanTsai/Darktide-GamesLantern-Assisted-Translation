@@ -189,7 +189,7 @@
     }
     if (state && state.reason && PATCH_CHANGED_EVIDENCE[state.reason]) return PATCH_CHANGED_EVIDENCE[state.reason];
     if (state && state.status === 'ready' && lastClientResult && lastClientResult.status === 'ready') {
-      if (lastClientResult.snapshot?.identity) {
+      if (lastClientResult.snapshot?.identity || lastClientResult.identity) {
         return '只翻譯與資料逐項相符的原文。';
       }
       return lastClientResult.statusText || clientApi.getStatusText(lastClientResult);
@@ -243,7 +243,7 @@
     return { controls, enable, original, status, dataVersion, appliedCount };
   }
 
-  function startPage(pageRoot) {
+  function startPage(pageRoot, { legacyFixture = false } = {}) {
     if (!pageRoot || !pageRoot.document || !isSupportedPage(pageRoot.location)
       || !pageRoot.chrome || !pageRoot.chrome.runtime) return null;
     if (!identityApi || !clientApi || !controllerApi || !adapterApi || !presentationApi) return null;
@@ -252,15 +252,24 @@
     const evidenceProvider = createNativeEvidenceProvider({ document, adapter });
     const registry = pageRoot.W11TestProofRegistry;
     const proofs = registry && Array.isArray(registry.proofs) ? registry.proofs : [];
-    let rawClient = clientApi.createW10Client({ runtime: pageRoot.chrome.runtime, location: pageRoot.location });
     const testProofMode = !!(registry && Array.isArray(registry.proofs));
-    const identityResolver = !testProofMode && productionDatasetApi
-      && typeof productionDatasetApi.createProductionDatasetResolver === 'function'
+    const useRelease = !legacyFixture && !testProofMode;
+    const runtime = pageRoot.chrome.runtime;
+    let rawClient = useRelease ? null : clientApi.createW10Client({ runtime, location: pageRoot.location });
+    const releaseClient = useRelease ? clientApi.createReleaseClient({ runtime, cryptoApi: pageRoot.crypto }) : null;
+    const dataset = useRelease ? productionDatasetApi.createReleaseDatasetResolver({ client: releaseClient, presentationApi }) : null;
+    const releaseResolver = dataset && Object.freeze({ ...dataset, async initialize(domain, options) {
+      const result = await dataset.initialize(domain, options);
+      if (result?.status === 'ready' || lastClientResult?.status !== 'ready') lastClientResult = result;
+      if (!disposed) renderStatus(currentState);
+      return result;
+    } });
+    const identityResolver = releaseResolver || (!testProofMode
       ? productionDatasetApi.createProductionDatasetResolver({
         loadSnapshot: () => loadClient(),
         presentationApi
       })
-      : identityApi.createNativeIdentityResolver({ proofs, cryptoApi: pageRoot.crypto });
+      : identityApi.createNativeIdentityResolver({ proofs, cryptoApi: pageRoot.crypto }));
     let lastClientResult = null;
     let controller = null;
     let currentState = { status: 'original', reason: 'unknown-identity' };
@@ -290,16 +299,16 @@
 
     function canShowIndependentReader() {
       return !disposed && !readerSuspended && userEnabledIntent && readerRouteIsSupported()
-        && !testProofMode && identityResolver
-        && typeof identityResolver.loadPinnedSnapshotForReading === 'function';
+        && !testProofMode && (releaseResolver || typeof identityResolver.loadPinnedSnapshotForReading === 'function');
     }
 
     function appendBlessingReader(snapshot, independent) {
       let models;
-      try { models = presentationApi.buildBlessingViewModels(snapshot, {}); } catch (_) { models = []; }
+      try { models = releaseResolver ? releaseResolver.getBlessingOptions() : presentationApi.buildBlessingViewModels(snapshot, {}); }
+      catch (_) { models = []; }
       if (!Array.isArray(models) || models.length === 0) return;
       try {
-        blessingReader = adapterApi.createDomAdapter({ document }).createBlessingReader(models);
+        blessingReader = adapter.createBlessingReader(models, releaseResolver?.getBlessingModels);
         blessingReaderSnapshot = snapshot;
         if (independent) {
           blessingReaderIndependent = true;
@@ -336,7 +345,11 @@
         if (readerLoadPromise) return;
         if (readerLoadAttempted) return;
         const generation = ++readerLoadGeneration;
-        const pending = Promise.resolve().then(() => identityResolver.loadPinnedSnapshotForReading());
+        const pending = Promise.resolve().then(async () => {
+          if (!releaseResolver) return identityResolver.loadPinnedSnapshotForReading();
+          const result = await releaseResolver.initialize('blessings');
+          return result?.status === 'ready' ? result : null;
+        });
         readerLoadPromise = pending;
         pending.then((snapshot) => {
           if (readerLoadPromise === pending) readerLoadPromise = null;
@@ -368,8 +381,8 @@
     }
 
     function renderInformation() {
-      const snapshot = lastClientResult?.snapshot || readerSnapshot;
-      const dataText = snapshot?.identity ? '資料 ' + identityText(snapshot.identity) : '資料：尚未載入';
+      const identity = lastClientResult?.identity || readerSnapshot?.identity;
+      const dataText = identity ? '資料 ' + identityText(identity) : '資料：尚未載入';
       const countText = '本頁已辨識 ' + (currentState.appliedCount || 0) + ' 處';
       if (ui.dataVersion.textContent !== dataText) ui.dataVersion.textContent = dataText;
       if (ui.appliedCount.textContent !== countText) ui.appliedCount.textContent = countText;
@@ -389,7 +402,7 @@
       // The resolver calls again only after an explicit retry of a failed load.
       // Successful document sessions remain pinned and are always reused.
       if (lastClientResult && lastClientResult.status !== 'ready') {
-        rawClient = clientApi.createW10Client({ runtime: pageRoot.chrome.runtime, location: pageRoot.location });
+        rawClient = clientApi.createW10Client({ runtime, location: pageRoot.location });
       }
       lastClientResult = await rawClient.initialize(options);
       if (lastClientResult?.status === 'ready' && !readerSnapshot) readerLoadAttempted = false;
@@ -406,16 +419,12 @@
     controller = controllerApi.createDomController({
       document,
       root: document,
-      identityResolver,
-      getNativeSnapshotBytes: evidenceProvider,
-      client,
+      ...(releaseResolver ? { releaseResolver } : { identityResolver, getNativeSnapshotBytes: evidenceProvider, client }),
       adapter,
       onStatus: renderStatus
     });
     const onEnable = () => {
-      if (lastClientResult && lastClientResult.status !== 'ready') {
-        readerLoadAttempted = false;
-      }
+      if (!readerSnapshot) readerLoadAttempted = false;
       userEnabledIntent = true;
       readerSuspended = false;
       void controller.setEnabled(true);

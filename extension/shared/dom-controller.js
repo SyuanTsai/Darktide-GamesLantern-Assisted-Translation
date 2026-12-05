@@ -35,22 +35,30 @@
   }
 
   function createDomController({ document = globalThis.document, root = document, identityResolver,
-    getNativeSnapshotBytes = () => null, client, adapter,
+    getNativeSnapshotBytes = () => null, client, adapter, releaseResolver,
     buildViewModels = presentationApi.buildSkillViewModels,
     buildWeaponFamilyViewModels = presentationApi.buildWeaponFamilyViewModels,
     onStatus = () => {} } = {}) {
     if (!document || !root || typeof root.querySelectorAll !== 'function') throw new TypeError('a document and scan root are required');
-    if (!identityResolver || typeof identityResolver.resolve !== 'function') throw new TypeError('a native identity resolver is required');
-    if (!client || typeof client.initialize !== 'function') throw new TypeError('a W10 document-pinned client is required');
+    if (!releaseResolver && (!identityResolver || typeof identityResolver.resolve !== 'function')) throw new TypeError('a native identity resolver is required');
+    if (!releaseResolver && (!client || typeof client.initialize !== 'function')) throw new TypeError('a W10 document-pinned client is required');
     if (typeof getNativeSnapshotBytes !== 'function' || typeof buildViewModels !== 'function'
       || typeof buildWeaponFamilyViewModels !== 'function'
       || typeof onStatus !== 'function') {
       throw new TypeError('DOM controller dependencies are invalid');
     }
+    if (releaseResolver && (typeof releaseResolver.initialize !== 'function' || typeof releaseResolver.findSkill !== 'function' || typeof releaseResolver.findWeapon !== 'function')) throw new TypeError('release resolver dependencies are invalid');
     const dom = adapter || adapterApi.createDomAdapter({ document });
     const view = document.defaultView;
     const records = new Map();
     const blockedSlots = new WeakMap();
+    let releaseRoute = null;
+    let releasePatch = null;
+    let releaseEpoch = 0;
+    let activeReleaseReads = 0;
+    const releaseReadQueue = [];
+    let intersectionObserver = null;
+    const observedAnchors = new Set();
     let currentIdentity = null;
     let pinnedSnapshot = null;
     let models = [];
@@ -97,6 +105,9 @@
 
     function detachMonitoring() {
       if (!monitoring) return;
+      if (intersectionObserver) intersectionObserver.disconnect();
+      intersectionObserver = null;
+      observedAnchors.clear();
       if (observer) observer.disconnect();
       observer = null;
       if (patchObserver) patchObserver.disconnect();
@@ -141,6 +152,11 @@
         view.addEventListener('pageshow', onRouteChange);
       }
       monitoring = true;
+      if (releaseResolver && view && typeof view.IntersectionObserver === 'function') {
+        intersectionObserver = new view.IntersectionObserver(entries => {
+          if (entries.some(entry => entry.isIntersecting && !records.has(entry.target))) void scan();
+        });
+      }
       refreshPatchObserver();
     }
 
@@ -328,7 +344,120 @@
       setState(hasAppliedPresentation ? 'ready' : 'original', hasAppliedPresentation ? null : 'no-matching-presentation', currentIdentity);
     }
 
+    function releaseGuard() {
+      const route = document.location && document.location.pathname || '';
+      const patch = dom.selectedPatchLabel(document);
+      if (patch.status === 'ambiguous') return 'patch-selection-ambiguous';
+      if (releaseRoute !== null && route !== releaseRoute) return 'identity-changed';
+      if (releasePatch !== null && JSON.stringify(patch) !== releasePatch) return 'patch-selection-changed';
+      return null;
+    }
+
+    function readRelease(entry, observation, epoch, generation) {
+      return new Promise(resolve => {
+        releaseReadQueue.push({ entry, observation, epoch, generation, resolve });
+        drainReleaseReads();
+      });
+    }
+
+    function drainReleaseReads() {
+      while (activeReleaseReads < 4 && releaseReadQueue.length) {
+        const job = releaseReadQueue.shift();
+        if (!canContinue(job.generation) || job.epoch !== releaseEpoch) { job.resolve(null); continue; }
+        activeReleaseReads += 1;
+        Promise.resolve().then(() => job.entry.kind === 'skill'
+          ? releaseResolver.findSkill(job.observation) : releaseResolver.findWeapon(job.observation))
+          .catch(() => null).then(job.resolve).finally(() => { activeReleaseReads -= 1; drainReleaseReads(); });
+      }
+    }
+
+    async function performReleaseScan(epoch, generation) {
+      const route = document.location && document.location.pathname || '';
+      let failure = releaseGuard();
+      if (failure) { stopWithReason(failure); return; }
+      if (/^\/weapon-blessing-traits\/?$/i.test(route)) {
+        setState('original', 'no-matching-presentation', currentIdentity);
+        return;
+      }
+      const domain = /^\/weapons\//i.test(route) ? 'weapons' : 'skills';
+      if (releaseRoute === null) {
+        releaseRoute = route;
+        const patch = dom.selectedPatchLabel(document);
+        if (!/^\/build-editor\/?$/i.test(route) || patch.status === 'selected') releasePatch = JSON.stringify(patch);
+      }
+      let ready;
+      try { ready = await releaseResolver.initialize(domain); } catch (_) { ready = null; }
+      if (!canContinue(generation) || epoch !== releaseEpoch) return;
+      failure = releaseGuard();
+      if (failure) { stopWithReason(failure); return; }
+      if (!ready || ready.status !== 'ready' || !ready.identity || (currentIdentity && !sameIdentity(currentIdentity, ready.identity))) {
+        stopWithReason('no-compatible-data'); return;
+      }
+      currentIdentity = copyIdentity(ready.identity);
+      if (/^\/build-editor\/?$/i.test(route) && releasePatch === null) {
+        const patch = dom.selectedPatchLabel(document);
+        if (patch.status !== 'selected') { setState('original', 'no-matching-presentation', currentIdentity); return; }
+        releasePatch = JSON.stringify(patch);
+      }
+      const slots = [
+        ...dom.collectSkillSlots(root).map(slot => ({ kind: 'skill', slot, anchor: slot.anchor })),
+        ...dom.collectWeaponSlots(root).map(slot => ({ kind: 'weapon', slot, anchor: slot.heading }))
+      ];
+      candidateCount = new Set([...root.querySelectorAll('a.flex.items-center.gap-2, #gameslantern-tooltip, #darktide-build-editor div.fixed.max-w-sm.w-full.pointer-events-none'), ...slots.map(entry => entry.anchor)]).size;
+      const invalidated = reconcileRecords(slots);
+      if (intersectionObserver) {
+        const currentAnchors = new Set(slots.map(entry => entry.anchor));
+        for (const anchor of observedAnchors) {
+          if (!currentAnchors.has(anchor)) { intersectionObserver.unobserve(anchor); observedAnchors.delete(anchor); }
+        }
+        for (const entry of slots) {
+          if (!observedAnchors.has(entry.anchor)) { observedAnchors.add(entry.anchor); intersectionObserver.observe(entry.anchor); }
+        }
+      }
+      const visible = entry => {
+        if (!intersectionObserver || typeof entry.anchor.getBoundingClientRect !== 'function') return true;
+        const rect = entry.anchor.getBoundingClientRect();
+        return rect.bottom > 0 && rect.right > 0 && rect.top < view.innerHeight && rect.left < view.innerWidth;
+      };
+      for (const entry of slots.filter(visible)) {
+        if (!canContinue(generation) || epoch !== releaseEpoch) return;
+        if (records.has(entry.anchor) || invalidated.has(entry.anchor)) continue;
+        const observe = entry.kind === 'skill' ? dom.observe : dom.observeWeapon;
+        const observation = observe(entry.slot);
+        const original = JSON.stringify(observation);
+        const originalIdentityKey = entry.slot.identityKey;
+        let result;
+        result = await readRelease(entry, observation, epoch, generation);
+        if (!canContinue(generation) || epoch !== releaseEpoch) return;
+        failure = releaseGuard();
+        if (failure) { stopWithReason(failure); return; }
+        if (entry.anchor.isConnected === false || (typeof root.contains === 'function' && !root.contains(entry.anchor))) continue;
+        // Detail pages require a document-wide uniqueness check; ordinary card and
+        // tooltip shapes can be revalidated in their immediate parent subtree.
+        const scope = entry.kind === 'skill' && !entry.slot.detail && entry.anchor.parentElement
+          && typeof entry.anchor.parentElement.querySelectorAll === 'function' ? entry.anchor.parentElement : root;
+        const live = entry.kind === 'skill' ? dom.collectSkillSlots(scope) : dom.collectWeaponSlots(root);
+        const current = live.find(slot => (entry.kind === 'skill' ? slot.anchor : slot.heading) === entry.anchor);
+        if (!current || current.identityKey !== originalIdentityKey || JSON.stringify(observe(current)) !== original) continue;
+        let record = null;
+        if (entry.kind === 'skill' && result && presentationApi.matchesSkillObservation(result, observation)) {
+          record = mutatePresentation(() => dom.applySkill(current, result));
+          if (record) { record.kind = 'skill'; record.model = result; record.appliedTranslation = record.changes.some(change => current.nameElement.contains(change.node)) && record.changes.some(change => current.descriptionElement.contains(change.node)); }
+        } else if (entry.kind === 'weapon' && result && result.family && result.mark && presentationApi.matchesWeaponObservation(result.mark, observation)) {
+          record = mutatePresentation(() => dom.applyWeapon(current, result.family, result.mark, result.family.marks));
+          if (record) { record.kind = 'weapon'; record.mark = result.mark; record.appliedTranslation = record.changes.length > 0; }
+        }
+        if (record) records.set(entry.anchor, record);
+        setState(records.size ? 'ready' : 'original', records.size ? null : 'no-matching-presentation', currentIdentity);
+      }
+      setState(records.size ? 'ready' : 'original', records.size ? null : 'no-matching-presentation', currentIdentity);
+    }
+
     function scan() {
+      if (releaseResolver) {
+        if (disposed || !enabled || stopped) return Promise.resolve();
+        return performReleaseScan(++releaseEpoch, lifecycleGeneration);
+      }
       if (scanPromise) {
         scanAgain = true;
         return scanPromise;
@@ -366,8 +495,10 @@
       }
       if (stopped) {
         stopped = false;
+        releaseRoute = null;
+        releasePatch = null;
       }
-      if (typeof identityResolver.retryFailedSnapshot === 'function') identityResolver.retryFailedSnapshot();
+      if (identityResolver && typeof identityResolver.retryFailedSnapshot === 'function') identityResolver.retryFailedSnapshot();
       attachMonitoring();
       return scan();
     }
