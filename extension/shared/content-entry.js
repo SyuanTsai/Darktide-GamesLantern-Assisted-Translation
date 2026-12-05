@@ -21,7 +21,11 @@
   const OWNED_ATTRIBUTE = 'data-w11-owned';
   const SUPPORTED_PATH = /^\/(?:build-editor|abilities(?:\/[a-z0-9-]+)?|weapon-blessing-traits|weapons(?:\/[a-z0-9-]+){1,2})\/?$/i;
   const PATCH_CHANGED_EVIDENCE = Object.freeze({
-    'unknown-identity': '目前沒有可信的本機資料身分，保留原站內容。',
+    'unknown-identity': '身分驗證失敗：目前沒有可信的本機資料身分，保留原站內容。',
+    'native-evidence-error': '身分驗證失敗：讀取原站內容時發生錯誤，保留原站內容。',
+    'identity-resolution-error': '身分驗證失敗：核對本機資料時發生錯誤，保留原站內容。',
+    'native-evidence-unavailable': '身分驗證失敗：缺少原站內容證據，保留原站內容。',
+    'native-evidence-changed': '身分驗證失敗：核對期間原站內容已變更，保留原站內容。',
     'identity-changed': '遊戲身分已變更，已還原原站內容。',
     'patch-selection-changed': '原站選用的遊戲版本已變更，已還原原站內容。',
     'patch-selection-ambiguous': '無法確認原站選用的遊戲版本，保留原站內容。',
@@ -121,6 +125,7 @@
     let pinned = null;
     let pinnedPath = null;
     let pinnedPatch = null;
+    let pinnedIdentity = null;
 
     function currentBytes() {
       const pathname = document.location.pathname;
@@ -144,16 +149,23 @@
       return currentBytes();
     };
     Object.defineProperty(getNativeSnapshotBytes, 'pin', {
-      value(verifiedBytes) {
+      value(verifiedBytes, identity) {
         if (!(verifiedBytes instanceof Uint8Array)) return false;
-        if (pinned) return equalBytes(pinned, verifiedBytes);
-        let fresh;
-        try { fresh = collectNativeSnapshot(document, adapter); } catch (_) { return false; }
-        const freshBytes = serializeNativeSnapshot(fresh);
-        if (!equalBytes(freshBytes, verifiedBytes)) return false;
-        pinned = freshBytes.slice();
-        pinnedPath = fresh.pathname;
-        pinnedPatch = JSON.stringify(fresh.patch);
+        let verified, patch;
+        try {
+          verified = JSON.parse(new TextDecoder('utf-8', { fatal:true }).decode(verifiedBytes));
+          patch = JSON.stringify(normalizePatch(adapter.selectedPatchLabel(document)));
+        } catch (_) { return false; }
+        // Tooltip observations are transient. Only route, patch and the verified
+        // dataset identity belong to the pin; every live slot is still exact-matched.
+        if (verified.pathname !== document.location.pathname || JSON.stringify(verified.patch) !== patch) return false;
+        if (pinned) return verified.pathname === pinnedPath && patch === pinnedPatch
+          && (pinnedIdentity ? identity && ['schemaVersion','gameVersion','sourceCommit','textBatch']
+            .every(key => identity[key] === pinnedIdentity[key]) : equalBytes(pinned, verifiedBytes));
+        pinned = verifiedBytes.slice();
+        pinnedPath = verified.pathname;
+        pinnedPatch = patch;
+        pinnedIdentity = identity ? Object.freeze({ ...identity }) : null;
         return true;
       }
     });
@@ -161,21 +173,31 @@
   }
 
   function identityText(identity) {
-    return identity.gameVersion + '／' + identity.sourceCommit.slice(0, 7) + '／' + identity.textBatch;
+    return identity.gameVersion;
   }
 
   function stateText(state, lastClientResult) {
+    if (state?.reason === 'snapshot-loading') return '資料載入中…';
+    if (state?.reason === 'snapshot-load-failed') return '資料載入失敗；' + clientApi.getStatusText(lastClientResult)
+      + ' 請按「啟用繁體」重試。';
+    if (state?.reason === 'no-matching-presentation' || state?.status === 'ready') {
+      if (state.candidateCount === 0) return '本頁沒有可翻項目，保留原站內容。';
+      if (lastClientResult && lastClientResult.status !== 'ready') {
+        return '資料尚未載入；' + clientApi.getStatusText(lastClientResult);
+      }
+      if (state.unmatchedCount > 0) return '提示框／卡片比對不到（' + state.unmatchedCount + ' 處保留原文）；只套用與本機資料唯一精確相符的項目。';
+    }
     if (state && state.reason && PATCH_CHANGED_EVIDENCE[state.reason]) return PATCH_CHANGED_EVIDENCE[state.reason];
     if (state && state.status === 'ready' && lastClientResult && lastClientResult.status === 'ready') {
       if (lastClientResult.snapshot?.identity) {
-        return '使用本機資料版本 ' + identityText(lastClientResult.snapshot.identity) + '；只翻譯與資料逐項相符的原文。';
+        return '只翻譯與資料逐項相符的原文。';
       }
       return lastClientResult.statusText || clientApi.getStatusText(lastClientResult);
     }
     return clientApi.getStatusText({ status: 'original', reason: state && state.reason || 'unknown-identity' });
   }
 
-  function createControls(document) {
+  function createControls(document, runtime) {
     const controls = document.createElement('aside');
     controls.setAttribute(OWNED_ATTRIBUTE, 'controls');
     controls.className = 'w11-extension-controls';
@@ -194,8 +216,22 @@
     status.setAttribute('aria-live', 'polite');
     status.setAttribute('role', 'status');
     status.textContent = '正在確認本機資料…';
+    const information = document.createElement('p');
+    information.className = 'w11-extension-control-information';
+    const extensionVersion = document.createElement('span');
+    extensionVersion.setAttribute('data-w11-extension-version', '');
+    let version = '未知';
+    try { version = runtime.getManifest().version || version; } catch (_) { /* Test/invalid runtimes remain explicit. */ }
+    extensionVersion.textContent = '擴充功能 v' + version;
+    const dataVersion = document.createElement('span');
+    dataVersion.setAttribute('data-w11-data-version', '');
+    dataVersion.textContent = '資料：尚未載入';
+    const appliedCount = document.createElement('span');
+    appliedCount.setAttribute('data-w11-applied-count', '');
+    appliedCount.textContent = '本頁已辨識 0 處';
+    information.append(extensionVersion, dataVersion, appliedCount);
     actions.append(enable, original);
-    controls.append(actions, status);
+    controls.append(information, actions, status);
     (document.body || document.documentElement).append(controls);
     if (supportsPopover) {
       try {
@@ -204,7 +240,7 @@
         controls.removeAttribute('popover');
       }
     }
-    return { controls, enable, original, status };
+    return { controls, enable, original, status, dataVersion, appliedCount };
   }
 
   function startPage(pageRoot) {
@@ -216,12 +252,12 @@
     const evidenceProvider = createNativeEvidenceProvider({ document, adapter });
     const registry = pageRoot.W11TestProofRegistry;
     const proofs = registry && Array.isArray(registry.proofs) ? registry.proofs : [];
-    const rawClient = clientApi.createW10Client({ runtime: pageRoot.chrome.runtime, location: pageRoot.location });
+    let rawClient = clientApi.createW10Client({ runtime: pageRoot.chrome.runtime, location: pageRoot.location });
     const testProofMode = !!(registry && Array.isArray(registry.proofs));
     const identityResolver = !testProofMode && productionDatasetApi
       && typeof productionDatasetApi.createProductionDatasetResolver === 'function'
       ? productionDatasetApi.createProductionDatasetResolver({
-        loadSnapshot: () => rawClient.initialize(),
+        loadSnapshot: () => loadClient(),
         presentationApi
       })
       : identityApi.createNativeIdentityResolver({ proofs, cryptoApi: pageRoot.crypto });
@@ -238,7 +274,7 @@
     let readerSuspended = false;
     let userEnabledIntent = true;
     let disposed = false;
-    const ui = createControls(document);
+    const ui = createControls(document, pageRoot.chrome.runtime);
 
     function clearBlessingReader() {
       if (blessingReader) blessingReader.dispose();
@@ -270,8 +306,7 @@
           ui.controls.classList.add('w11-extension-controls-with-reader');
           const note = document.createElement('p');
           note.setAttribute('data-w11-blessing-reader-source', '');
-          const versionText = identityText(snapshot.identity);
-          note.textContent = '本機資料版本 ' + versionText + '；獨立閱讀器，未驗證此頁原生祝福或階級適用性。';
+          note.textContent = '獨立閱讀器，未驗證此頁原生祝福或階級適用性。';
           blessingReader.element.insertBefore(note, blessingReader.element.children[1] || null);
         }
         (independent ? ui.controls : (document.body || document.documentElement)).append(blessingReader.element);
@@ -310,6 +345,7 @@
           if (!snapshot || !canShowIndependentReader()) return;
           readerSnapshot = snapshot;
           appendBlessingReader(snapshot, true);
+          renderInformation();
         }, () => {
           if (readerLoadPromise === pending) {
             readerLoadPromise = null;
@@ -331,19 +367,39 @@
       appendBlessingReader(lastClientResult.snapshot, false);
     }
 
+    function renderInformation() {
+      const snapshot = lastClientResult?.snapshot || readerSnapshot;
+      const dataText = snapshot?.identity ? '資料 ' + identityText(snapshot.identity) : '資料：尚未載入';
+      const countText = '本頁已辨識 ' + (currentState.appliedCount || 0) + ' 處';
+      if (ui.dataVersion.textContent !== dataText) ui.dataVersion.textContent = dataText;
+      if (ui.appliedCount.textContent !== countText) ui.appliedCount.textContent = countText;
+    }
+
     function renderStatus(state = currentState) {
       currentState = state;
       const text = stateText(state, lastClientResult);
       if (ui.status.textContent !== text) ui.status.textContent = text;
-      ui.controls.dataset.status = state.status || 'original';
+      const status = state.status || 'original';
+      if (ui.controls.dataset.status !== status) ui.controls.dataset.status = status;
+      renderInformation();
       syncBlessingReader(state);
+    }
+
+    async function loadClient(options) {
+      // The resolver calls again only after an explicit retry of a failed load.
+      // Successful document sessions remain pinned and are always reused.
+      if (lastClientResult && lastClientResult.status !== 'ready') {
+        rawClient = clientApi.createW10Client({ runtime: pageRoot.chrome.runtime, location: pageRoot.location });
+      }
+      lastClientResult = await rawClient.initialize(options);
+      if (lastClientResult?.status === 'ready' && !readerSnapshot) readerLoadAttempted = false;
+      renderStatus(currentState);
+      return lastClientResult;
     }
 
     const client = Object.freeze({
       async initialize(identity, options) {
-        lastClientResult = await rawClient.initialize(options);
-        renderStatus(currentState);
-        return lastClientResult;
+        return loadClient(options);
       }
     });
 
@@ -357,10 +413,13 @@
       onStatus: renderStatus
     });
     const onEnable = () => {
+      if (lastClientResult && lastClientResult.status !== 'ready') {
+        readerLoadAttempted = false;
+      }
       userEnabledIntent = true;
       readerSuspended = false;
-      syncBlessingReader(currentState);
       void controller.setEnabled(true);
+      syncBlessingReader(currentState);
     };
     const onOriginal = () => {
       userEnabledIntent = false;

@@ -2,7 +2,7 @@
 
 ## W16 release history
 
-The final `0.2.33` clean-index ZIP is retained as historical evidence at `F:\GitFile\Persion - Games\DarkTide-Web\.tmp\w16-startup-20261028\a02\upload-kit-0.2.33-ready\darktide-gameslantern-zh-tw-0.2.33.zip` with SHA-256 `2dfaa04cc3d6f2420855a49a1ac9dc49b5cdc2ef1f7115eb17d78966b7da77f9`. For upload, verify the existing Web Store item, its published version, contact details and listing selections, then build and verify `0.2.36` using the steps below. If the published version is already `0.2.36` or higher, build the next valid version above it. No Store upload or submission is recorded.
+The final `0.2.33` clean-index ZIP is retained as historical evidence at `F:\GitFile\Persion - Games\DarkTide-Web\.tmp\w16-startup-20261028\a02\upload-kit-0.2.33-ready\darktide-gameslantern-zh-tw-0.2.33.zip` with SHA-256 `2dfaa04cc3d6f2420855a49a1ac9dc49b5cdc2ef1f7115eb17d78966b7da77f9`. For upload, verify the existing Web Store item, its published version, contact details and listing selections, then build and verify `0.2.37` using the steps below. If the published version is already `0.2.37` or higher, build the next valid version above it. No Store upload or submission is recorded.
 
 The A01 W16 production package suite passed 7/7 on the fixed W15 baseline, including a fresh-profile MV3 ZIP install, raw baseline verification, and offline reads. Its controlled-DOM integration verifies exact Brain Rupture list/detail and chainaxe matches, original-text restoration, a changed-description rejection, and an unmatched lasgun remaining original. The W11 DOM suite passed 9/9, including the existing unselected-candidate compatibility case and native `href`/image `alt` identity changes that remain untranslated until the original identity returns. These captured-DOM results are not live GamesLantern page results.
 
@@ -21,10 +21,10 @@ Run from a clean Windows checkout with the repository's existing Node runtime an
 ```powershell
 npm run icons:w16:render
 npm run test:w16:package
-npm run package:w16:release -- --version 0.2.36 --output-dir <new-absolute-output-directory>
+npm run package:w16:release -- --version 0.2.37 --output-dir <new-absolute-output-directory>
 ```
 
-The output directory must not already exist and should be outside the repository. If the existing Store version is at least `0.2.36`, use the next valid version above the actual listing. The builder accepts one to four canonical integer components, each no greater than 65535, rejects leading zeros and the all-zero version, and does not determine whether the chosen version is newer than the Store listing.
+The output directory must not already exist and should be outside the repository. If the existing Store version is at least `0.2.37`, use the next valid version above the actual listing. The builder accepts one to four canonical integer components, each no greater than 65535, rejects leading zeros and the all-zero version, and does not determine whether the chosen version is newer than the Store listing.
 
 Keep `package-receipt.json` with the ZIP outside the upload. Confirm its `extensionVersion`, package file inventory and `archive.sha256`. The receipt records the local artifact.
 

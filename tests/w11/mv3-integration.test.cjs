@@ -16,7 +16,7 @@ test('InterT10_MV3新快照自動顯示與版本標示',async t=>{
   await worker.evaluate(seedDownloadedSnapshot, snapshotRoutes(data));
   const page=await context.newPage();await page.goto('https://darktide.gameslantern.com/abilities/example');
   await page.waitForFunction(()=>document.querySelector('.text-lg')?.textContent==='範例');
-  const text=await page.locator('[data-w11-owned="controls"]').textContent();assert.match(text,/9\.8\.7／0000000／example-batch/);
+  const text=await page.locator('[data-w11-owned="controls"]').textContent();assert.match(text,/9\.8\.7/);assert.doesNotMatch(text,/0000000|example-batch/);
   await page.getByRole('button',{name:'切回原文',exact:true}).click();assert.equal(await page.locator('.text-lg').textContent(),'Example');
  }finally{if(context)await context.close();}
 });

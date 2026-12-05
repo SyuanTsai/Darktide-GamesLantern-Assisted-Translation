@@ -64,6 +64,14 @@
   gap: 0.5rem;
 }
 
+.w11-extension-control-information {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.65rem;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
 .w11-extension-controls button {
   border: 1px solid currentColor;
   border-radius: 0.25rem;

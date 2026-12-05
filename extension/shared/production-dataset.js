@@ -100,12 +100,28 @@
       throw new TypeError('production dataset presentation functions are unavailable');
     }
     let snapshotPromise = null;
+    let loadedSnapshot = null;
+    let lastLoadFailed = false;
+    const viewModels = new WeakMap();
+
+    function getViewModels(snapshot) {
+      if (!viewModels.has(snapshot)) {
+        let skills = [], weaponFamilies = [];
+        try { skills = presentation.buildSkillViewModels(snapshot); } catch (_) { /* no applicable skills */ }
+        try { weaponFamilies = presentation.buildWeaponFamilyViewModels(snapshot); } catch (_) { /* no applicable weapons */ }
+        viewModels.set(snapshot, Object.freeze({ skills: Array.isArray(skills) ? skills : [],
+          weaponFamilies: Array.isArray(weaponFamilies) ? weaponFamilies : [] }));
+      }
+      return viewModels.get(snapshot);
+    }
 
     async function getPinnedSnapshot() {
       if (!snapshotPromise) {
+        lastLoadFailed = false;
         snapshotPromise = Promise.resolve().then(() => loadSnapshot()).then((result) =>
-          result?.status === 'ready' && result.snapshot?.identity && result.snapshot.documents
-            && ['schemaVersion','gameVersion','sourceCommit','textBatch'].every(k=>result.identity?.[k]===result.snapshot.identity[k]) ? result.snapshot : null, () => null);
+          loadedSnapshot = result?.status === 'ready' && result.snapshot?.identity && result.snapshot.documents
+            && ['schemaVersion','gameVersion','sourceCommit','textBatch'].every(k=>result.identity?.[k]===result.snapshot.identity[k]) ? result.snapshot : null, () => null)
+          .then((snapshot) => { lastLoadFailed = !snapshot; return snapshot; });
       }
       return snapshotPromise;
     }
@@ -120,11 +136,7 @@
       const snapshot = await getPinnedSnapshot();
       if (!snapshot) return Object.freeze({ status: 'unknown', reason: 'no-matching-presentation' });
 
-      let skills = [];
-      let families = [];
-      try { skills = presentation.buildSkillViewModels(snapshot); } catch (_) { /* no applicable presentation */ }
-      try { families = presentation.buildWeaponFamilyViewModels(snapshot); } catch (_) { /* no applicable weapon data */ }
-      const skillModels = Array.isArray(skills) ? skills : [];
+      const { skills: skillModels, weaponFamilies: families } = getViewModels(snapshot);
       const weaponModels = Array.isArray(families)
         ? families.flatMap((family) => Array.isArray(family.marks)
           ? family.marks.map((mark) => ({ family, mark })) : []) : [];
@@ -139,7 +151,11 @@
         ...(evidence.patch.status === 'selected' ? { patchLabel: evidence.patch.label } : {}) });
     }
 
-    return Object.freeze({ resolve, loadPinnedSnapshotForReading: getPinnedSnapshot });
+    function retryFailedSnapshot() {
+      if (lastLoadFailed) snapshotPromise = null;
+    }
+
+    return Object.freeze({ resolve, loadPinnedSnapshotForReading: getPinnedSnapshot, getViewModels, retryFailedSnapshot });
   }
 
   return Object.freeze({ createProductionDatasetResolver, parseNativeEvidence });

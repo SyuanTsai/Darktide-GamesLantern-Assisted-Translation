@@ -249,6 +249,10 @@
       && !!tooltip.closest('#darktide-build-editor');
     const isGlobalTooltip = tooltip.id === 'gameslantern-tooltip';
     if (!isBuildTooltip && !isGlobalTooltip) return null;
+    const typeRows = tooltip.querySelectorAll('div.flex.justify-between');
+    if (typeRows.length > 1 || (typeRows.length === 1 && (typeRows[0].children.length !== 1
+      || typeRows[0].children[0].tagName !== 'DIV' || typeRows[0].children[0].childElementCount !== 0
+      || !typeRows[0].children[0].textContent.trim()))) return null;
     const names = tooltip.querySelectorAll('div.text-lg');
     const descriptions = tooltip.querySelectorAll('div.font-normal');
     if (names.length !== 1 || descriptions.length !== 1 || names[0].nextElementSibling !== descriptions[0]
@@ -704,7 +708,7 @@
     }
 
     function applySkill(slot, model) {
-      if (!slot || !model || protectedElement(slot.anchor)
+      if (!slot || !model || slot.anchor.isConnected === false || protectedElement(slot.anchor)
         || !presentationApi.matchesSkillObservation(model, observe(slot))) return null;
       // Preserve byte-identical output for the established two-BR matches,
       // including the historic title-only results. New matches use a full plan.
@@ -816,7 +820,8 @@
         descriptionChange.element.replaceChildren(...descriptionChange.originalNodes);
       }
       for (const change of record.changes) {
-        if (change.node.isConnected && change.node.nodeValue === change.writtenValue) {
+        if ((change.node.isConnected || record.anchor?.contains?.(change.node))
+          && change.node.nodeValue === change.writtenValue) {
           change.node.nodeValue = change.originalValue;
         }
       }
