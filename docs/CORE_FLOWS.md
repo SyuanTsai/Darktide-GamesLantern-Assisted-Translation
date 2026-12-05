@@ -2,7 +2,7 @@
 
 本表用於防止新架構只以自己的測試驗收，而未以舊版 0.2.30 為基準造成流程退化。基準為舊版 0.2.30（本機 main b18f5ee）及新架構（origin/main）；下表是驗收要求，並非宣稱目前全部達標。
 
-每個 PR 合併前核對本表：自動測試欄的「待綁定」表示尚須綁定可重複執行的測試；實機項目用於驗證真實網站與載入時序。資料載入、快取與更新依 [資料載入說明](SOURCE_DATA_LOADER.md)；資料發布契約見 Darktide-Web `docs/contracts/data-publication.md`（SYP-809 合併後生效）；SYP-805 的按需讀取目標是先讀索引、用到哪一筆才讀哪一筆。
+每個 PR 合併前核對本表：自動測試欄的「待綁定」表示尚須綁定可重複執行的測試；實機項目用於驗證真實網站與載入時序。資料載入、快取與更新依 [資料載入說明](SOURCE_DATA_LOADER.md)；資料發布契約見 DarkTide-Web `docs/contracts/data-publication.md`（SYP-809 合併後生效）；SYP-805 的按需讀取目標是先讀索引、用到哪一筆才讀哪一筆。
 
 ## 核心流程
 
@@ -30,8 +30,8 @@
 - RC-5（CF-3）：`/abilities`、`/build-editor`；啟用後以 SPA 換頁、開關提示框，觀察網站更新後切回原文；新內容被處理，最新原文保留且無殘留翻譯或閃爍。
 - RC-6（CF-4）：`/abilities`、`/abilities/<技能>`、`/build-editor`；逐項檢查技能卡、詳情和天賦提示框，按候選分別記錄名稱與描述的翻譯筆數；真實結構正確呈現，數量依 CF-4 比對並記錄缺口。
 - RC-7（CF-5）版本不符（可實機）：`/build-editor`；先啟用繁體，將網站 `Talent Tree Patch` 選單切換至依資料版本判定的不符合選項（例如 `Sister Novitiate Class [FUTURE UPDATE]` 或 `Depths of the Damned [LIVE]`），再懸停天賦節點開啟提示框；確認提示框保留原文，且頁面 console 無報錯。實機只測此網站版本不符；路徑不符、資料四欄 identity（`schemaVersion`、`gameVersion`、`sourceCommit`、`textBatch`）不符及同英文名多筆由自動測試承擔，測試待綁定。
-- RC-8a（CF-6）：`/abilities`；冷／暖快取各量一次。冷測試先執行冷載入前置並確認 IndexedDB 為空或不存在；接著在 service worker 檢查視窗 Network 面板勾選 `Disable cache`，設定節流（例如 Fast 3G）或不加限制，開始記錄並確認設定與記錄生效，最後重新整理頁面。暖測試不清除資料、取消勾選 `Disable cache`，同樣於重新整理前開始記錄。記錄「重新整理→第一個技能名稱變為繁體」作資料就緒時間，另記「按下啟用繁體→第一個技能名稱變為繁體」；若按下前資料已就緒，標記「就緒早於點擊」，該點擊樣本不作冷載入耗時。記錄從重新整理前至頁面載入後第一個技能名稱變繁體時的總傳輸量（含按啟用前預載）；量測口徑及請求路徑見下。上限待 SYP-805 驗收後填。
-- RC-8b（CF-6）：`/build-editor`；冷／暖快取各量一次，冷測試依 RC-8a 的清空、確認、勾選 `Disable cache`、設定節流與開始記錄、確認生效、最後重新整理順序；暖測試不清除資料、取消勾選 `Disable cache`，並於重新整理前開始記錄。頁面載入及預載請求完成後，記下開提示框前累積 `transferred`；啟用繁體後，懸停單一天賦節點開啟提示框，持續記錄至該提示框翻譯完成。分列從重新整理前記錄起點至翻譯完成的總量（含預載），以及翻譯完成總量相對於懸停前累積值的差額。量測口徑及請求路徑見下。冷／暖各一次；量測範圍及上限待填 SYP-805 驗收後填。
+- RC-8a（CF-6）：`/abilities`；冷／暖快取各量一次。冷測試先執行冷載入前置並確認 IndexedDB 為空或不存在；接著在 service worker 檢查視窗 Network 面板勾選 `Disable cache`，設定節流（例如 Fast 3G）或不加限制，開始記錄並確認設定與記錄生效；重新整理前使用 Clear 清空請求列表並確認列表為空，從空列表記錄這一輪，最後重新整理頁面。暖測試不清除資料、取消勾選 `Disable cache`，同樣於每次重新整理前清空請求列表並確認為空，再開始記錄。記錄「重新整理→第一個技能名稱變為繁體」作資料就緒時間，另記「按下啟用繁體→第一個技能名稱變為繁體」；若按下前資料已就緒，標記「就緒早於點擊」，該點擊樣本不作冷載入耗時。記錄從重新整理前至頁面載入後第一個技能名稱變繁體時的總傳輸量（含按啟用前預載）；量測口徑及請求路徑見下。上限待 SYP-805 驗收後填。
+- RC-8b（CF-6）：`/build-editor`；冷／暖快取各量一次，冷測試依 RC-8a 的清空資料、確認 IndexedDB、勾選 `Disable cache`、設定節流與開始記錄、確認生效順序；每次重新整理前使用 Clear 清空請求列表並確認列表為空，從空列表記錄這一輪，最後才重新整理。暖測試不清除資料、取消勾選 `Disable cache`，同樣於每次重新整理前清空請求列表並確認為空，再開始記錄。頁面載入及預載請求完成後啟用繁體，等待啟用及預載請求完成，記下開提示框前累積 `transferred`，再懸停單一天賦節點開啟提示框，持續記錄至該提示框翻譯完成。分列從重新整理前記錄起點至翻譯完成的總量（含預載），以及翻譯完成總量相對於懸停前累積值的差額。量測口徑及請求路徑見下。冷／暖各一次；上限待 SYP-805 驗收後填。
 
 RC-8a／RC-8b 傳輸量：在 service worker DevTools Network 篩選 `darktide.tw-syuan.com`，讀取底部摘要列的 `transferred`，單位 KB；不採用 `Resources`（解壓後大小）。計量包括資料發布網域（`https://darktide.tw-syuan.com`）的 `/source-data/current.json`、`/version.json`、`/data/<rev>/manifest.json`、`/data/<rev>/domains/skills-index.json`、`/data/<rev>/domains/skills/*.json`、`/data/<rev>/domains/weapons-index.json`、`/data/<rev>/domains/weapons/*.json`、`/source-data/<gameVersion>/<category>.manifest.json`、manifest 404 或 `representation` 為 `single` 時的 `<category>.json`，以及 raw-byte 分片 `.part-*.bin`。頁面自己的 DevTools 只用來看畫面、面板狀態與時間。
 
