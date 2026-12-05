@@ -88,3 +88,20 @@ test('UnitT90_武器系列缺少索引標記則拒絕', async () => {
   const result=await r.findWeapon({structure:'gameslantern-weapon-detail-v1',href:'https://darktide.gameslantern.com/weapons/example-sword/mk-i-example-sword',title:'Mk I Example Sword',mirrorTitle:'Mk I Example Sword',imageAlt:'Header Image',imageSrc:'https://darktide.gameslantern.com/storage/sites/darktide/weapons/x.png'});
   assert.equal(result,null);
 });
+// Scenario: 21 blessings share a name and the user selects one. Purpose: keep the menu index-only and fetch just the chosen detail, counting the weapon index independently.
+test('UnitT95_二十一同名祝福僅讀所選明細', async () => {
+  const f=setup(), original=f.indexes.blessings.items[0];
+  f.indexes.blessings.items=Array.from({length:21},(_,i)=>({...original,id:i===0?original.id:`other-${i}`,path:`domains/blessings/${i}.json`}));
+  const r=createReleaseDatasetResolver({client:f.client}); await r.initialize('blessings');
+  assert.equal(r.getBlessingOptions().length,21); assert.deepEqual(f.calls,[]); assert.deepEqual(f.init,['blessings']);
+  assert.equal((await r.getBlessingModels('domains/blessings/0.json')).length,4);
+  assert.deepEqual(f.calls,['domains/blessings/0.json']); assert.deepEqual(f.init,['blessings','weapons']);
+});
+// Scenario: three weapon series paths are possible candidates for the same title. Purpose: reject the lookup before making any detail or dependency request.
+test('UnitT96_武器候選超過兩路徑不讀明細', async () => {
+  const f=setup(), original=f.indexes.weapons.items[0];
+  f.indexes.weapons.items=Array.from({length:3},(_,i)=>({...original,id:`weapon-${i}`,path:`domains/weapons/${i}.json`}));
+  const r=createReleaseDatasetResolver({client:f.client}); await r.initialize('weapons');
+  const result=await r.findWeapon({structure:'gameslantern-weapon-detail-v1',href:'https://darktide.gameslantern.com/weapons/example-sword/mk-i-example-sword',title:'Mk I Example Sword',mirrorTitle:'Mk I Example Sword',imageAlt:'Header Image',imageSrc:'https://darktide.gameslantern.com/storage/sites/darktide/weapons/x.png'});
+  assert.equal(result,null); assert.deepEqual(f.calls,[]); assert.deepEqual(f.init,['weapons']);
+});

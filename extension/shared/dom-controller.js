@@ -485,6 +485,7 @@
     function setEnabled(value) {
       if (typeof value !== 'boolean') throw new TypeError('enabled state must be boolean');
       if (disposed) return Promise.resolve();
+      const wasEnabled = enabled;
       enabled = value;
       if (!enabled) {
         lifecycleGeneration += 1;
@@ -493,7 +494,7 @@
         setState('original', 'disabled', currentIdentity);
         return Promise.resolve();
       }
-      if (stopped) {
+      if (stopped || !wasEnabled) {
         stopped = false;
         releaseRoute = null;
         releasePatch = null;

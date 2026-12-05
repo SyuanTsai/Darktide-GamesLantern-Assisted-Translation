@@ -179,7 +179,9 @@
     }
     async function getFile(path) {
       if (!pinned) throw error('RELEASE_UNKNOWN');
-      if (!pinned.release.manifest.files.some(row => row.path === path)) throw error('INVALID_PATH');
+      const row = pinned.release.manifest.files.find(entry => entry.path === path);
+      if (!row) throw error('INVALID_PATH');
+      if (!['skills-index','blessings-index','weapons-index','skill','blessing','weapon-family','terms','term-rules'].includes(row.kind)) throw error('UNSUPPORTED_FILE_KIND');
       if (cache.has(path)) return cache.get(path);
       if (missing.has(path)) throw missing.get(path);
       if (pending.has(path)) return pending.get(path);

@@ -101,3 +101,47 @@ test('UnitT70_拒絕不同版本及未宣告路徑', async () => {
  await assert.rejects(client.getFile('domains/skills/not-declared.json'),{code:'INVALID_PATH'});
  assert.equal(f.calls.length,before);
 });
+function resign(f) {
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  for (const row of f.manifest.files) if (Object.hasOwn(f.files,row.path)) {
+    row.sizeBytes = Buffer.byteLength(f.files[row.path]); row.sha256 = hash(f.files[row.path]);
+  }
+  delete f.manifest.dataRevision;
+  f.manifest.files.sort((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  f.manifest.dataRevision = hash(JSON.stringify(f.manifest,null,2)+'\n');
+}
+// Scenario: Given a signed manifest that includes a type outside the client contract.
+// Purpose: Reject it before sending any GET_FILE message, even though its path and hash are valid.
+test('UnitT80_拒絕已宣告但不支援的種類', async () => {
+  const f=setup(),path='domains/other.json'; f.files[path]='{}';
+  f.manifest.files.push({kind:'other',path,sizeBytes:2,sha256:'0'.repeat(64),dependencies:[]}); resign(f);
+  const client=createReleaseClient({runtime:f.runtime,cryptoApi:webcrypto}); assert.equal((await client.initialize('skills')).status,'ready');
+  await assert.rejects(client.getFile(path),{code:'UNSUPPORTED_FILE_KIND'});
+  assert.equal(f.calls.filter(x=>x.path===path).length,0);
+});
+// Scenario: Given signed detail bytes with each CF-5 field independently inconsistent with verified terms.
+// Purpose: Prove rejection results from identity checking rather than mismatched size or SHA.
+test('UnitT90_已簽明細各身分欄位不符時拒絕', async () => {
+  const loader=require('../../extension/shared/loader.js');
+  for (const field of ['schemaVersion','gameVersion','sourceCommit','textBatch']) {
+    const f=setup(),path=f.manifest.files.find(x=>x.kind==='skill').path,doc=JSON.parse(f.files[path]);
+    doc[field]=field==='sourceCommit'?'b'.repeat(40):'different'; f.files[path]=JSON.stringify(doc,null,2)+'\n'; resign(f);
+    const release=await loader.restoreRelease({manifest:f.manifest,dataRevision:f.manifest.dataRevision,cryptoApi:webcrypto});
+    assert.equal((await loader.verifyReleaseFile({release,path,bytes:Buffer.from(f.files[path]),cryptoApi:webcrypto})).document[field],doc[field]);
+    const client=createReleaseClient({runtime:f.runtime,cryptoApi:webcrypto}); assert.equal((await client.initialize('skills')).status,'ready');
+    await assert.rejects(client.getFile(path),{code:'IDENTITY_MISMATCH'},field);
+  }
+});
+// Scenario: Given valid signed terms bytes whose schema or batch differs from the signed manifest.
+// Purpose: Refuse to pin a release when its independently verified identity disagrees.
+test('UnitT95_已簽術語與manifest身分不符時拒絕', async () => {
+  const loader=require('../../extension/shared/loader.js');
+  for (const field of ['dataSchemaVersion','textBatch']) {
+    const f=setup(); f.manifest.source[field]='different'; resign(f);
+    const release=await loader.restoreRelease({manifest:f.manifest,dataRevision:f.manifest.dataRevision,cryptoApi:webcrypto});
+    const terms=await loader.verifyReleaseFile({release,path:'domains/terms.json',bytes:Buffer.from(f.files['domains/terms.json']),cryptoApi:webcrypto});
+    assert.notEqual(terms.document[field==='dataSchemaVersion'?'schemaVersion':field],f.manifest.source[field]);
+    const client=createReleaseClient({runtime:f.runtime,cryptoApi:webcrypto});
+    assert.equal((await client.initialize('skills')).status,'original',field);
+  }
+});

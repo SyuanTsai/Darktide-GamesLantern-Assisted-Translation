@@ -76,13 +76,13 @@ function releaseHarness(findSkill) {
   const data = snapshot(), model = presentation.buildSkillViewModels(data)[0];
   const anchor = { isConnected: true }, slot = { anchor, identityKey: 'one', nameElement: { contains: () => true }, descriptionElement: { contains: () => true } };
   let observation = { structure: 'gameslantern-ability-card-v1', name: model.nativeName, description: model.nativeDescription };
-  let applied = 0, restored = 0, patch = { status: 'absent' };
+  let applied = 0, restored = 0, patch = { status: 'absent' }, readyIdentity = data.identity;
   const document = { location: { pathname: '/abilities' }, querySelectorAll: () => [] };
   const adapter = { selectedPatchLabel: () => patch, collectSkillSlots: () => [slot], collectWeaponSlots: () => [], observe: () => observation,
     applySkill: () => { applied++; return { anchor, identityKey: slot.identityKey, changes: [{node:{isConnected:true,nodeValue:'zh'},writtenValue:'zh'}] }; }, restore: () => { restored++; } };
-  const releaseResolver = { initialize: async () => { if (document.location.pathname === '/weapon-blessing-traits') throw new Error('unexpected skills initialization'); return {status:'ready', identity:data.identity, dataRevision:'revision'}; }, findSkill: findSkill || (async () => model), findWeapon: async () => null };
+  const releaseResolver = { initialize: async () => { if (document.location.pathname === '/weapon-blessing-traits') throw new Error('unexpected skills initialization'); return {status:'ready', identity:readyIdentity, dataRevision:'revision'}; }, findSkill: findSkill || (async () => model), findWeapon: async () => null };
   const controller = createDomController({document, adapter, releaseResolver});
-  return {controller, model, slot, document, get applied() { return applied; }, get restored() { return restored; }, setObservation: v => { observation = v; }, setPatch: v => { patch = v; }};
+  return {controller, model, slot, document, get applied() { return applied; }, get restored() { return restored; }, setObservation: v => { observation = v; }, setPatch: v => { patch = v; }, setReadyIdentity: v => { readyIdentity = v; }};
 }
 // Scenario: a release resolver returns a unique matching skill. Purpose: translate without loading the legacy whole snapshot.
 test('UnitT10_單檔解析可獨立翻譯', async () => {
@@ -99,6 +99,32 @@ test('UnitT30_關閉後舊讀取不得提交', async () => {
   const pending = deferred(); const h = releaseHarness(() => pending.promise); const scan = h.controller.start();
   await new Promise(resolve => setImmediate(resolve)); await h.controller.setEnabled(false); pending.resolve(h.model); await scan;
   assert.equal(h.applied, 0); h.controller.dispose();
+});
+
+// Scenario: while translation is disabled, the user changes the route or the selected editor patch, then enables once.
+// Purpose: observe the current page on the first enable while retaining the same pinned release identity.
+test('UnitT35_停用期間換頁或版本後首次啟用即翻譯', async () => {
+  for (const change of ['route', 'patch']) {
+    const h = releaseHarness();
+    if (change === 'patch') { h.document.location.pathname = '/build-editor'; h.setPatch({status:'selected',label:'Patch A'}); }
+    await h.controller.start(); const identity = h.controller.getState().identity; assert.equal(h.applied,1);
+    await h.controller.setEnabled(false);
+    if (change === 'route') h.document.location.pathname = '/abilities/example';
+    else h.setPatch({status:'selected',label:'Patch B'});
+    await h.controller.setEnabled(true);
+    assert.equal(h.applied,2,change); assert.equal(h.controller.getState().status,'ready',change);
+    assert.equal(h.controller.getState().stopped,false,change); assert.deepEqual(h.controller.getState().identity,identity,change);
+    h.controller.dispose();
+  }
+});
+
+// Scenario: a different release identity is returned after a disabled page is re-enabled.
+// Purpose: resetting the page guard must not reset the pinned release identity.
+test('UnitT36_重新啟用仍拒絕不同資料身分', async () => {
+  const h=releaseHarness(); await h.controller.start(); const identity=h.controller.getState().identity;
+  await h.controller.setEnabled(false); h.document.location.pathname='/abilities/example';
+  h.setReadyIdentity({...identity, sourceCommit:'different'}); await h.controller.setEnabled(true);
+  assert.equal(h.applied,1); assert.equal(h.controller.getState().reason,'no-compatible-data'); assert.deepEqual(h.controller.getState().identity,identity); h.controller.dispose();
 });
 
 // Scenario: a slot object is reused with a different identity while its read is pending. Purpose: the old result cannot apply even if its text is unchanged.
