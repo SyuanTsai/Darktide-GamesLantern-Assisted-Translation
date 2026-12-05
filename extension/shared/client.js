@@ -151,5 +151,91 @@
     return Object.freeze({ initialize, checkNow });
   }
 
-  return Object.freeze({ MESSAGE_TYPE, createW10Client, getStatusText });
+  function createReleaseClient({ runtime = globalThis.chrome && globalThis.chrome.runtime, cryptoApi = globalThis.crypto } = {}) {
+    if (!runtime || typeof runtime.sendMessage !== 'function') throw new TypeError('chrome.runtime.sendMessage is unavailable');
+    let pinned = null, initializing = null;
+    const cache = new Map(), pending = new Map(), missing = new Map();
+    function error(code) { const e = new Error(code); e.code = code; return e; }
+    function validateDocument(doc, kind, manifest, identity) {
+      if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw error('IDENTITY_MISMATCH');
+      if (['skills-index', 'blessings-index', 'weapons-index'].includes(kind)) {
+        if (doc.category !== kind || doc.gameVersion !== manifest.gameVersion || !Array.isArray(doc.items)) throw error('IDENTITY_MISMATCH');
+      } else if (kind === 'terms') {
+        if (doc.category !== 'terms' || doc.gameVersion !== manifest.gameVersion || !Array.isArray(doc.items)
+          || !['1.0.0','1.1.0','1.2.0'].includes(doc.schemaVersion)
+          || doc.schemaVersion !== manifest.source.dataSchemaVersion || doc.textBatch !== manifest.source.textBatch
+          || typeof doc.sourceCommit !== 'string' || !/^[a-fA-F0-9]{40}$/.test(doc.sourceCommit)
+          || typeof doc.textBatch !== 'string' || !doc.textBatch) throw error('IDENTITY_MISMATCH');
+      } else if (['skill','blessing','weapon-family'].includes(kind)) {
+        if (!identity || ['schemaVersion','gameVersion','sourceCommit','textBatch'].some(key => doc[key] !== identity[key])) throw error('IDENTITY_MISMATCH');
+      }
+      return doc;
+    }
+    async function verify(release, path, bytes, identity) {
+      const row = release.manifest.files.find(x => x.path === path);
+      if (!row) throw error('INVALID_PATH');
+      const result = await loaderApi.verifyReleaseFile({ release, path, bytes: bytesFromBase64(bytes), cryptoApi });
+      return validateDocument(result.document, row.kind, release.manifest, identity);
+    }
+    async function getFile(path) {
+      if (!pinned) throw error('RELEASE_UNKNOWN');
+      const row = pinned.release.manifest.files.find(entry => entry.path === path);
+      if (!row) throw error('INVALID_PATH');
+      if (!['skills-index','blessings-index','weapons-index','skill','blessing','weapon-family','terms','term-rules'].includes(row.kind)) throw error('UNSUPPORTED_FILE_KIND');
+      if (cache.has(path)) return cache.get(path);
+      if (missing.has(path)) throw missing.get(path);
+      if (pending.has(path)) return pending.get(path);
+      const task = (async () => {
+        const response = await runtime.sendMessage({type:'W10_GET_RELEASE_FILE',dataRevision:pinned.dataRevision,path});
+        if (!response || response.ok !== true) throw error(response?.error?.code || 'WORKER_UNAVAILABLE');
+        if (response.dataRevision !== pinned.dataRevision || response.path !== path) throw error('IDENTITY_MISMATCH');
+        const document = await verify(pinned.release,path,response.bytes,pinned.identity);
+        cache.set(path,document); return document;
+      })();
+      pending.set(path,task);
+      try { return await task; } catch (e) { if (e.code === 'RELEASE_FILE_NOT_FOUND') missing.set(path,e); throw e; }
+      finally { if (pending.get(path) === task) pending.delete(path); }
+    }
+    async function initialize(domain, options = {}) {
+      if (!['skills','blessings','weapons'].includes(domain)) throw new TypeError('invalid domain');
+      if (!options || typeof options !== 'object' || Array.isArray(options)
+        || Object.keys(options).some(key => !['active','manual','gameVersion'].includes(key))
+        || (options.active !== undefined && typeof options.active !== 'boolean')
+        || (options.manual !== undefined && typeof options.manual !== 'boolean')
+        || (options.gameVersion !== undefined && (typeof options.gameVersion !== 'string' || !/^\d+(?:\.\d+){1,3}$/.test(options.gameVersion)))) throw new TypeError('invalid options');
+      if (pinned && options.gameVersion !== undefined && options.gameVersion !== pinned.identity.gameVersion) return original('identity-changed',pinned.identity);
+      if (pinned) {
+        try { const index = await getFile('domains/' + domain + '-index.json'); return Object.freeze({...pinned.result,index}); }
+        catch (e) { return original('worker-snapshot-invalid',pinned.identity,e.code || 'worker-snapshot-invalid'); }
+      }
+      if (initializing) { await initializing; return pinned ? initialize(domain, options) : original('no-compatible-data'); }
+      initializing = (async () => {
+        try {
+          const response = await runtime.sendMessage({type:'W10_GET_RELEASE_INDEX',domain,...options});
+          if (!response || response.ok !== true) return original('worker-rejected',null,response?.error?.code || 'worker-rejected');
+          const value = response.result;
+          if (!value || value.status !== 'ready') return original('no-compatible-data',null,value?.updateStatus);
+          const release = await loaderApi.restoreRelease({manifest:value.manifest,dataRevision:value.dataRevision,gameVersion:options.gameVersion,cryptoApi});
+          const paths = ['domains/' + domain + '-index.json','domains/terms.json'];
+          const rules = release.manifest.files.filter(x => x.kind === 'term-rules');
+          if (rules.length > 1 || (rules.length && rules[0].path !== 'domains/term-rules.json')) throw error('INVALID_RELEASE');
+          if (rules.length) paths.push(rules[0].path);
+          for (const path of paths) if (release.manifest.files.filter(x => x.path === path && x.kind === path.slice(8,-5)).length !== 1) throw error('INVALID_RELEASE');
+          if (!Array.isArray(value.files) || value.files.length !== paths.length || new Set(value.files.map(x => x.path)).size !== paths.length) throw error('INVALID_RELEASE');
+          const docs = {};
+          for (const path of paths) { const file = value.files.find(x => x.path === path); if (!file) throw error('INVALID_RELEASE'); docs[path] = await verify(release,path,file.bytes,null); }
+          const terms = docs['domains/terms.json'];
+          const identity = Object.freeze(Object.fromEntries(['schemaVersion','gameVersion','sourceCommit','textBatch'].map(k => [k,terms[k]])));
+          const result = Object.freeze({status:'ready',source:'active',dataRevision:value.dataRevision,identity,manifest:release.manifest,index:docs[paths[0]],terms,termRules:docs['domains/term-rules.json'] || null,updateStatus:value.updateStatus || null});
+          pinned = {release,dataRevision:value.dataRevision,identity,result};
+          for (const [path, doc] of Object.entries(docs)) cache.set(path,doc);
+          return result;
+        } catch (e) { return original('worker-snapshot-invalid',null,e.code || 'worker-snapshot-invalid'); }
+      })();
+      try { return await initializing; } finally { initializing = null; }
+    }
+    return Object.freeze({initialize,getFile});
+  }
+
+  return Object.freeze({ MESSAGE_TYPE, createW10Client, createReleaseClient, getStatusText });
 });

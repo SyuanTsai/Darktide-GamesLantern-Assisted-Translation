@@ -2,9 +2,9 @@
 
 本文供使用者或 Root 在確認既有 Chrome Web Store 項目後上傳 W16 ZIP。這是上傳作業指引，不代表商店欄位已填、已送審或已核准。
 
-## 目前上傳候選（0.2.36）
+## 目前上傳候選（0.2.37）
 
-依下方上傳步驟執行 `npm run package:w16:release`，在指定的輸出目錄取得 `darktide-gameslantern-zh-tw-0.2.36.zip` 與同次建置的 `package-receipt.json`。以該收據核對 ZIP 版號及 SHA-256，並留存收據供追溯。
+依下方上傳步驟執行 `npm run package:w16:release`，在指定的輸出目錄取得 `darktide-gameslantern-zh-tw-0.2.37.zip` 與同次建置的 `package-receipt.json`。以該收據核對 ZIP 版號及 SHA-256，並留存收據供追溯。
 
 ## 歷史候選與驗證紀錄（0.2.33）
 
@@ -80,11 +80,11 @@ Manifest 的普通 `permissions` 為空陣列，沒有 optional permissions。�
 ## 實際上傳步驟
 
 1. 在已核對的既有 Store item 中確認 item ID、目前版號、聯絡方式及 Privacy 欄位。若無法確認要更新哪個 item，先停止 Dashboard 操作，不建立另一個項目。
-2. 從 Dashboard 確認目前版號。若低於 `0.2.36`，用下列命令建置 `0.2.36`。若目前版號為 `0.2.36` 或更高，將 `--version` 改為高於實際版號的下一個有效版本。每次建置請指定尚不存在的輸出目錄。
+2. 從 Dashboard 確認目前版號。若低於 `0.2.37`，用下列命令建置 `0.2.37`。若目前版號為 `0.2.37` 或更高，將 `--version` 改為高於實際版號的下一個有效版本。每次建置請指定尚不存在的輸出目錄。
 
    ```powershell
    npm run test:w16:package
-   npm run package:w16:release -- --version 0.2.36 --output-dir <new-absolute-output-directory>
+   npm run package:w16:release -- --version 0.2.37 --output-dir <new-absolute-output-directory>
    ```
 
 3. 從輸出目錄取出本次建置的 ZIP，並用同目錄的 `package-receipt.json` 核對 `extensionVersion` 與封裝檔案清單。上傳前執行 `Get-FileHash <zip-path> -Algorithm SHA256`，確認結果與收據的 `archive.sha256` 一致。

@@ -7,8 +7,8 @@ test('UnitT10_信任快照identity與文件固定',async()=>{
  const s=snapshot();let calls=0;const resolver=createProductionDatasetResolver({loadSnapshot:async()=>{calls++;return{status:'ready',snapshot:s,identity:s.identity};}});
  const proof=await resolver.resolve(evidence(s));assert.equal(proof.status,'verified');assert.deepEqual(proof.identity,s.identity);
  assert.equal(proof.patchLabel,'Fixture patch');await resolver.resolve(evidence(s));assert.equal(calls,1);
- assert.equal(await resolver.loadPinnedSnapshotForReading(),s);assert.equal(identityText(s.identity),'9.8.7／0000000／example-batch');
- assert.match(stateText({status:'ready'},{status:'ready',snapshot:s}),/9\.8\.7／0000000／example-batch/);
+ assert.equal(await resolver.loadPinnedSnapshotForReading(),s);assert.equal(identityText(s.identity),'9.8.7');
+ assert.equal(stateText({status:'ready'},{status:'ready',snapshot:s}),'只翻譯與資料逐項相符的原文。');
 });
 // Scenario: observed text, alias or patch state is inconsistent. Purpose: preserve original and never infer a release from familiar labels.
 test('UnitT20_比對失敗或模糊patch不套用',async()=>{

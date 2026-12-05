@@ -6,6 +6,21 @@ const worker = require('../../extension/shared/service-worker.js');
 const { createW10Client } = require('../../extension/shared/client.js');
 const { createDocumentSession } = require('../../extension/shared/document-session.js');
 const sender = { id: 'extension-id', origin: 'https://darktide.gameslantern.com', url: 'https://darktide.gameslantern.com/abilities', frameId: 0, tab: { id: 1 } };
+// Scenario: Given a trusted page requests a domain and then a file on its pinned revision.
+// Purpose: Preserve revision and bytes across the release message boundary.
+test('UnitT05_release訊息傳遞索引與固定版本檔案', async () => {
+  const revision = 'a'.repeat(64), bytes = new Uint8Array([1, 2, 3]);
+  const releaseCoordinator = {
+    async getReleaseIndex(options) { assert.deepEqual(options, { domain: 'skills', active: true, manual: false, gameVersion: undefined }); return { status: 'ready', updateStatus: 'updated', dataRevision: revision, manifest: {}, files: [{ path: 'domains/terms.json', bytes }] }; },
+    async getReleaseFile(options) { assert.deepEqual(options, { dataRevision: revision, path: 'domains/skills/a.json' }); return { dataRevision: revision, path: options.path, bytes }; }
+  };
+  const handler = worker.createMessageHandler({ runtime: { id: sender.id }, coordinator: { getSnapshot() {} }, releaseCoordinator });
+  const send = message => new Promise(resolve => handler(message, sender, resolve));
+  const index = await send({ type: 'W10_GET_RELEASE_INDEX', domain: 'skills' });
+  assert.equal(index.result.files[0].bytes, 'AQID');
+  const file = await send({ type: 'W10_GET_RELEASE_FILE', dataRevision: revision, path: 'domains/skills/a.json' });
+  assert.deepEqual(file, { ok: true, dataRevision: revision, path: 'domains/skills/a.json', bytes: 'AQID' });
+});
 async function ready(version) { const snapshot = await loader.verifyStoredSnapshot({ ...raw(fixture(version)), cryptoApi: webcrypto }); return { status: 'ready', source: 'active', identity: snapshot.identity, snapshot }; }
 // Scenario: content requests bytes through guarded worker. Purpose: end-to-end serialization and client verification.
 test('UnitT10_worker傳遞四檔且client複驗', async () => {

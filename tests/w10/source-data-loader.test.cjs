@@ -12,7 +12,7 @@ function withSkills(count) {
   return data;
 }
 
-function fakeSkillDownload(data, routes, onShard = async () => {}) {
+function fakeSkillDownload(data, routes, onShard = async () => {}, cryptoApi = webcrypto) {
   const calls = [];
   const fetchImpl = async (url, init) => {
     const pathname = new URL(url).pathname;
@@ -24,7 +24,7 @@ function fakeSkillDownload(data, routes, onShard = async () => {}) {
       headers: { 'content-type': 'application/json; charset=utf-8' } });
     return { status: response.status, ok: response.ok, redirected: false, url, headers: response.headers, body: response.body };
   };
-  return { calls, snapshot: loader.downloadSnapshot({ ...raw(data), fetchImpl, cryptoApi: webcrypto }) };
+  return { calls, snapshot: loader.downloadSnapshot({ ...raw(data), fetchImpl, cryptoApi }) };
 }
 
 // Scenario: Web's latest release differs from current and three shard rows are in reverse index order.
@@ -80,12 +80,45 @@ test('UnitT60_拒絕技能分檔雜湊ID筆數及欄位異常', async () => {
   for (const [options, message] of [
     [{ editManifest: m => { m.files.find(row => row.kind === 'skill').sha256 = '0'.repeat(64); } }, /skill shard.*SHA-256 mismatch/],
     [{ editShard: (doc, i) => { if (i === 1) doc.items[0].id = 'wrong'; } }, /skill shard.*item id mismatch/],
-    [{ editShard: (doc, i) => { if (i === 1) doc.items.push(doc.items[0]); } }, /skill shard.*exactly one item/],
-    [{ editShard: (doc, i) => { if (i === 1) doc.extra = 'wrong'; } }, /skill shard.*top-level fields mismatch/]
+    [{ editShard: (doc, i) => { if (i === 1) doc.items.push(doc.items[0]); } }, /skill shard.*exactly one item/]
   ]) {
     const { routes } = skillTransport(data, options);
     const { calls, snapshot } = fakeSkillDownload(data, routes);
     await assert.rejects(snapshot, message);
+    assert.ok(!calls.some(path => path.startsWith('/source-data/')));
+  }
+
+  const invalidShard = 1;
+  const { routes, shardPaths } = skillTransport(data, {
+    editShard(document, index) {
+      if (index === invalidShard) document.extra = 'wrong';
+    }
+  });
+  for (const [firstIndex, expectedError] of [
+    [0, /skill shard.*top-level fields mismatch/],
+    [invalidShard, { code: 'SOURCE_DATA_INVALID', message: 'object keys is invalid' }]
+  ]) {
+    const firstPath = shardPaths[firstIndex];
+    const firstBytes = Buffer.from(routes[firstPath].body);
+    let releaseOtherShards;
+    const firstShardReady = new Promise(resolve => { releaseOtherShards = resolve; });
+    const servedShards = [];
+    const cryptoApi = { subtle: {
+      async digest(algorithm, bytes) {
+        const digest = await webcrypto.subtle.digest(algorithm, bytes);
+        // Let the first shard finish validation before the other responses are released.
+        if (Buffer.from(bytes).equals(firstBytes)) setImmediate(releaseOtherShards);
+        return digest;
+      }
+    } };
+    const { calls, snapshot } = fakeSkillDownload(data, routes, async pathname => {
+      if (pathname !== firstPath) await firstShardReady;
+      servedShards.push(pathname);
+    }, cryptoApi);
+
+    await assert.rejects(snapshot, expectedError);
+    await firstShardReady;
+    assert.equal(servedShards[0], firstPath);
     assert.ok(!calls.some(path => path.startsWith('/source-data/')));
   }
 });
@@ -533,4 +566,266 @@ test('UnitT16_分片途中取消或逾時', async () => {
     try { await assert.rejects(loader.downloadSnapshot({ fetchImpl, ...raw(data), signal:controller.signal, cryptoApi:webcrypto }), { code:timeout ? 'TIMEOUT' : 'ABORTED' }); }
     finally { global.setTimeout = original; await server.close(); }
   }
+});
+
+function syp805Web(options = {}) {
+  const data = withSkills(2);
+  return skillTransport(data, { ...options, editManifest(m) {
+    m.source = { repository: 'SyuanTsai/DarkTide-Source-Data', commit: 'a'.repeat(40), dataSchemaVersion: '1.0.0', textBatch: 'batch-1' };
+    m.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    options.editManifest?.(m);
+  } });
+}
+function syp805Fetch(routes) {
+  const calls = [];
+  return { calls, fetchImpl: async (url, init) => {
+    const path = new URL(url).pathname;
+    calls.push({ path, init });
+    const route = routes[path];
+    const response = new Response(route?.body, { status: route?.status ?? (route ? 200 : 404), headers: { 'content-type': 'application/json' } });
+    return { status: response.status, ok: response.ok, redirected: false, url, headers: response.headers, body: response.body };
+  } };
+}
+// Scenario: Given individually damaged release files, When requests cross the worker boundary.
+// Purpose: Preserve distinct size, digest, and JSON errors including oversized streamed responses.
+test('UnitT00_SYP805_release_file_errors_survive_worker_boundary', async () => {
+  const worker = require('../../extension/shared/service-worker.js');
+  const sender = { id: 'extension-id', origin: 'chrome-extension://extension-id', url: 'chrome-extension://extension-id/test.html' };
+  const path = 'domains/skills-index.json';
+  for (const fault of ['short', 'long', 'hash', 'json']) {
+    const invalid = '{';
+    const web = syp805Web({ editManifest(m) {
+      const row = m.files.find(x => x.path === path);
+      if (fault === 'hash') row.sha256 = '0'.repeat(64);
+      if (fault === 'json') { row.sizeBytes = Buffer.byteLength(invalid); row.sha256 = createHash('sha256').update(invalid).digest('hex'); }
+    } });
+    const transport = syp805Fetch(web.routes);
+    const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+    const route = web.routes[web.manifestPath.replace('manifest.json', path)];
+    if (fault === 'short') route.body = 'x';
+    if (fault === 'long') route.body += 'x';
+    if (fault === 'json') route.body = invalid;
+    const handler = worker.createMessageHandler({ runtime: { id: sender.id }, coordinator: { getSnapshot() {} },
+      releaseCoordinator: { async getReleaseFile({ path: requested }) { const result = await loader.fetchReleaseFile({ release, path: requested, ...transport, cryptoApi: webcrypto }); return { dataRevision: release.manifest.dataRevision, path: requested, bytes: result.bytes }; } } });
+    const result = await new Promise(resolve => handler({ type: 'W10_GET_RELEASE_FILE', dataRevision: release.manifest.dataRevision, path }, sender, resolve));
+    assert.equal(result.error.code, fault === 'hash' ? 'RELEASE_FILE_HASH_MISMATCH' : fault === 'json' ? 'RELEASE_FILE_JSON_INVALID' : 'RELEASE_FILE_SIZE_MISMATCH');
+  }
+});
+
+// Scenario: Given a previously verified manifest and cached bytes after a worker restart.
+// Purpose: Recompute the requested revision and file digest before reusing storage.
+test('UnitT00_SYP805_restores_and_reverifies_cached_release', async () => {
+  const web = syp805Web(); const transport = syp805Fetch(web.routes);
+  const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  const restored = await loader.restoreRelease({ manifest: structuredClone(release.manifest), dataRevision: release.manifest.dataRevision, cryptoApi: webcrypto });
+  const path = 'domains/skills-index.json';
+  const original = await loader.fetchReleaseFile({ release, path, ...transport, cryptoApi: webcrypto });
+  assert.deepEqual(await loader.verifyReleaseFile({ release: restored, path, bytes: original.bytes, cryptoApi: webcrypto }), original);
+  await assert.rejects(loader.verifyReleaseFile({ release: restored, path, bytes: new Uint8Array([1]), cryptoApi: webcrypto }), /size|SHA/);
+  const altered = structuredClone(release.manifest); altered.source.textBatch = 'tampered';
+  await assert.rejects(loader.restoreRelease({ manifest: altered, dataRevision: release.manifest.dataRevision, cryptoApi: webcrypto }), /hash/);
+});
+
+// Scenario: Given a verified release, When the caller asks for one declared file.
+// Purpose: SYP805 reads only the pointer and manifest initially, then exactly the requested file.
+test('UnitT01_SYP805_fetches_only_requested_file', async () => {
+  const web = syp805Web(); const transport = syp805Fetch(web.routes);
+  const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  assert.deepEqual(transport.calls.map(c => c.path), ['/version.json', web.manifestPath]);
+  const path = web.shardPaths[0].split('/').slice(3).join('/');
+  const result = await loader.fetchReleaseFile({ release, path, ...transport, cryptoApi: webcrypto });
+  assert.deepEqual(transport.calls.map(c => c.path), ['/version.json', web.manifestPath, web.shardPaths[0]]);
+  assert.deepEqual(JSON.parse(Buffer.from(result.bytes).toString()), result.document);
+});
+
+// Scenario: Given repeated calls and a changed revision for the same game version, When obtaining releases.
+// Purpose: SYP805 revalidates the pointer on every call and selects the published revision.
+test('UnitT02_SYP805_rechecks_pointer_for_same_and_new_revisions', async () => {
+  const first = syp805Web(); const second = syp805Web({ editManifest(m) { m.source.textBatch = 'batch-2'; } });
+  const routes = { ...first.routes }; const transport = syp805Fetch(routes);
+  const a = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  const b = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  Object.assign(routes, second.routes);
+  const c = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  assert.equal(a.manifest.dataRevision, b.manifest.dataRevision);
+  assert.notEqual(a.manifest.dataRevision, c.manifest.dataRevision);
+  assert.deepEqual(transport.calls.filter(x => x.path === '/version.json').map(x => x.init.cache), ['no-cache', 'no-cache', 'no-cache']);
+});
+
+// Scenario: Given a single file with a size, digest, or HTTP failure, When another file is requested.
+// Purpose: SYP805 isolates each failure and keeps the originally verified revision pinned.
+test('UnitT03_SYP805_file_faults_do_not_switch_revision', async () => {
+  for (const fault of ['size', 'hash', '404']) {
+    const web = syp805Web({ editManifest(m) {
+      const row = m.files.find(x => x.path === 'domains/skills/skill-0000000000000000.json');
+      if (fault === 'size') row.sizeBytes++;
+      if (fault === 'hash') row.sha256 = '0'.repeat(64);
+    } });
+    if (fault === '404') delete web.routes[web.shardPaths[0]];
+    const transport = syp805Fetch(web.routes);
+    const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+    const path = p => p.split('/').slice(3).join('/');
+    await assert.rejects(loader.fetchReleaseFile({ release, path: path(web.shardPaths[0]), ...transport, cryptoApi: webcrypto }),
+      fault === 'size' ? /size mismatch/ : fault === 'hash' ? /SHA-256 mismatch/ : /HTTP status is not 200: 404/);
+    await loader.fetchReleaseFile({ release, path: path(web.shardPaths[1]), ...transport, cryptoApi: webcrypto });
+    assert.deepEqual(transport.calls.map(c => c.path), ['/version.json', web.manifestPath, ...web.shardPaths]);
+  }
+});
+
+// Scenario: Given an unknown or unsafe path, a forged release, or a duplicate manifest path.
+// Purpose: SYP805 rejects ambiguous or untrusted requests before any file fetch.
+test('UnitT04_SYP805_rejects_unsafe_paths_and_ambiguous_releases', async () => {
+  const web = syp805Web(); const transport = syp805Fetch(web.routes);
+  const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  for (const path of ['domains/missing.json', 'domains/../version.json', 'https://example.test/x', 'domains/%2e%2e/x']) {
+    await assert.rejects(loader.fetchReleaseFile({ release, path, ...transport, cryptoApi: webcrypto }), /path/);
+  }
+  await assert.rejects(loader.fetchReleaseFile({ release: { ...release }, path: 'domains/skills-index.json', ...transport, cryptoApi: webcrypto }), /release/);
+  assert.equal(transport.calls.length, 2);
+  const duplicate = syp805Web({ editManifest(m) { m.files.push({ ...m.files[0] }); } });
+  const other = syp805Fetch(duplicate.routes);
+  await assert.rejects(loader.fetchRelease({ ...other, cryptoApi: webcrypto }), /duplicate.*path/);
+  assert.equal(other.calls.length, 2);
+});
+
+// Scenario: Given a validly hashed manifest with an invalid source identity or inconsistent current pointer.
+// Purpose: SYP805 rejects incomplete source identity and a pointer that disagrees with the current revision.
+test('UnitT05_SYP805_rejects_invalid_manifest_identity_and_pointer', async () => {
+  for (const [options, message] of [
+    [{ editManifest: m => { m.source.repository = 'untrusted/repo'; } }, /source/],
+    [{ editManifest: m => { delete m.source.commit; } }, /source/],
+    [{ editManifest: m => { delete m.source.dataSchemaVersion; } }, /source/],
+    [{ editManifest: m => { delete m.source.textBatch; } }, /source/],
+    [{ editVersion: v => { v.data_revision = 'b'.repeat(64); } }, /current revision mismatch/]
+  ]) {
+    const web = syp805Web(options); const transport = syp805Fetch(web.routes);
+    await assert.rejects(loader.fetchRelease({ ...transport, cryptoApi: webcrypto }), message);
+    assert.ok(transport.calls.length <= 2);
+  }
+});
+
+// Scenario: Given a verified descriptor, When its manifest is mutated or a request is cancelled.
+// Purpose: SYP805 keeps authorization immutable and aborts the operation.
+test('UnitT06_SYP805_freezes_release_and_honours_abort', async () => {
+  const web = syp805Web(); const transport = syp805Fetch(web.routes);
+  const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  assert.ok(Object.isFrozen(release.manifest.files[0]));
+  const before = transport.calls.length;
+  await assert.rejects(loader.fetchReleaseFile({ release, path: 'domains/skills-index.json', ...transport, cryptoApi: webcrypto, signal: AbortSignal.abort() }), { code: 'ABORTED' });
+  assert.equal(transport.calls.length, before);
+});
+
+// Scenario: Given a release and a declared file, When each endpoint is fetched.
+// Purpose: SYP805 revalidates version.json while allowing immutable revision data to use the browser cache.
+test('UnitT07_SYP805_uses_default_cache_for_revision_data', async () => {
+  const web = syp805Web(); const transport = syp805Fetch(web.routes);
+  const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  await loader.fetchReleaseFile({ release, path: 'domains/skills-index.json', ...transport, cryptoApi: webcrypto });
+  assert.deepEqual(transport.calls.map(c => c.init.cache), ['no-cache', 'default', 'default']);
+});
+
+// Scenario: Given a hash-valid manifest with two distinct adjacent rows exchanged, When loading it.
+// Purpose: SYP805 enforces the published ASCII path ordering without requesting a domain file.
+test('UnitT08_SYP805_rejects_unsorted_manifest', async () => {
+  const web = syp805Web({ editManifest(m) { [m.files[0], m.files[1]] = [m.files[1], m.files[0]]; } });
+  const transport = syp805Fetch(web.routes);
+  await assert.rejects(loader.fetchRelease({ ...transport, cryptoApi: webcrypto }), /manifest.*order/);
+  assert.equal(transport.calls.length, 2);
+});
+
+// Scenario: Given a missing file, When a 404 response identifies the requested URL or a different/redirected URL.
+// Purpose: SYP805 exposes a specific missing-file code only for a fixed, unredirected response.
+test('UnitT09_SYP805_only_codes_fixed_unredirected_404', async () => {
+  const web = syp805Web(); const transport = syp805Fetch(web.routes);
+  const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  const path = 'domains/skills-index.json';
+  const missing = async (url, init) => ({ status: 404, ok: false, redirected: false, url });
+  await assert.rejects(loader.fetchReleaseFile({ release, path, fetchImpl: missing, cryptoApi: webcrypto }), { code: 'RELEASE_FILE_NOT_FOUND' });
+  for (const mutate of [response => { response.url = 'https://other.invalid/missing'; }, response => { response.redirected = true; }]) {
+    const fetchImpl = async (url, init) => { const response = await missing(url, init); mutate(response); return response; };
+    await assert.rejects(loader.fetchReleaseFile({ release, path, fetchImpl, cryptoApi: webcrypto }), error => error.code !== 'RELEASE_FILE_NOT_FOUND' && /HTTP status/.test(error.message));
+  }
+});
+
+// Scenario: Given JSON null as version.json, When the latest release is requested.
+// Purpose: SYP805 reports the controlled pointer validation error instead of dereferencing null.
+test('UnitT10_SYP805_rejects_null_version_with_controlled_error', async () => {
+  const web = syp805Web(); web.routes['/version.json'].body = 'null';
+  const transport = syp805Fetch(web.routes);
+  await assert.rejects(loader.fetchRelease({ ...transport, cryptoApi: webcrypto }), { message: 'Web version.json is invalid' });
+  assert.deepEqual(transport.calls.map(c => c.path), ['/version.json']);
+});
+
+// Scenario: Given independently malformed pointer or manifest identities, When fetching a release.
+// Purpose: SYP805 rejects each identity failure at its own validation boundary.
+test('UnitT11_SYP805_rejects_manifest_hash_schema_identity_and_revision', async () => {
+  for (const [options, message] of [
+    [{ editVersion: v => { v.game_releases[0].manifest_sha256 = '0'.repeat(64); } }, /manifest SHA-256 mismatch/],
+    [{ editManifest: m => { m.schemaVersion = '0.0.0'; } }, /manifest schemaVersion/],
+    [{ editManifest: m => { m.gameVersion = '9.9'; } }, /manifest identity mismatch/],
+    [{ editManifest: m => { m.dataRevision = '0'.repeat(64); } }, /dataRevision hash mismatch/]
+  ]) {
+    const web = syp805Web(options); const transport = syp805Fetch(web.routes);
+    await assert.rejects(loader.fetchRelease({ ...transport, cryptoApi: webcrypto }), message);
+    assert.equal(transport.calls.length, 2);
+  }
+  const web = syp805Web();
+  const manifest = JSON.parse(web.routes[web.manifestPath].body);
+  manifest.dataRevision = '0'.repeat(64);
+  const body = JSON.stringify(manifest, null, 2) + '\n';
+  web.routes[web.manifestPath].body = body;
+  const version = JSON.parse(web.routes['/version.json'].body);
+  version.game_releases[0].manifest_sha256 = createHash('sha256').update(body).digest('hex');
+  web.routes['/version.json'].body = JSON.stringify(version);
+  const transport = syp805Fetch(web.routes);
+  await assert.rejects(loader.fetchRelease({ ...transport, cryptoApi: webcrypto }), /manifest identity mismatch/);
+});
+
+// Scenario: Given a declared path or size outside the publication contract, When fetching its manifest.
+// Purpose: SYP805 rejects unsafe paths and sizes before any domain request.
+test('UnitT12_SYP805_rejects_manifest_path_and_size_boundaries', async () => {
+  for (const edit of [
+    row => { row.path = '../outside.json'; },
+    row => { row.sizeBytes = 0; },
+    row => { row.sizeBytes = 16 * 1024 * 1024 + 1; }
+  ]) {
+    const web = syp805Web({ editManifest: m => edit(m.files[0]) }); const transport = syp805Fetch(web.routes);
+    await assert.rejects(loader.fetchRelease({ ...transport, cryptoApi: webcrypto }), /manifest file path, size or SHA-256 is invalid/);
+    assert.equal(transport.calls.length, 2);
+  }
+  for (const size of [1, 16 * 1024 * 1024]) {
+    const web = syp805Web({ editManifest: m => { m.files[0].sizeBytes = size; } });
+    await loader.fetchRelease({ ...syp805Fetch(web.routes), cryptoApi: webcrypto });
+  }
+});
+
+// Scenario: Given current and earlier game releases, When an explicit earlier version is selected.
+// Purpose: SYP805 follows the selected pointer and rejects an unavailable version.
+test('UnitT13_SYP805_selects_explicit_game_version', async () => {
+  const previous = syp805Web(); const otherVersion = '9.9'; const otherRevision = 'b'.repeat(64);
+  const version = JSON.parse(previous.routes['/version.json'].body);
+  version.game_version = otherVersion; version.data_revision = otherRevision;
+  version.game_releases.push({ game_version: otherVersion, data_revision: otherRevision, manifest_sha256: 'c'.repeat(64), manifest_path: `/data/${otherRevision}/manifest.json` });
+  previous.routes['/version.json'].body = JSON.stringify(version);
+  const transport = syp805Fetch(previous.routes);
+  const selected = await loader.fetchRelease({ ...transport, gameVersion: '0.0.0', cryptoApi: webcrypto });
+  assert.equal(selected.manifest.gameVersion, '0.0.0');
+  assert.deepEqual(transport.calls.map(c => c.path), ['/version.json', previous.manifestPath]);
+  await assert.rejects(loader.fetchRelease({ ...transport, gameVersion: '8.8', cryptoApi: webcrypto }), /pointer is missing/);
+});
+
+// Scenario: Given a response stream that exceeds its declared size before a later chunk.
+// Purpose: SYP805 stops and cancels the stream immediately at the byte boundary.
+test('UnitT14_SYP805_cancels_oversized_file_stream', async () => {
+  const web = syp805Web({ editManifest: m => { m.files.find(r => r.path === 'domains/skills-index.json').sizeBytes = 1; } });
+  const transport = syp805Fetch(web.routes);
+  const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+  let reads = 0; let cancelled = false;
+  const fetchImpl = async url => ({ status: 200, ok: true, redirected: false, url,
+    headers: { get: () => 'application/json' }, body: { getReader: () => ({
+      async read() { reads++; return { done: false, value: new Uint8Array(reads === 1 ? 2 : 1) }; },
+      cancel() { cancelled = true; }, releaseLock() {}
+    }) } });
+  await assert.rejects(loader.fetchReleaseFile({ release, path: 'domains/skills-index.json', fetchImpl, cryptoApi: webcrypto }), /exceeds the 1 byte limit/);
+  assert.equal(reads, 1); assert.equal(cancelled, true);
 });
