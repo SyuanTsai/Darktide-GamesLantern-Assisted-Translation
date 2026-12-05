@@ -156,3 +156,46 @@ test('InterT55_技能或武器分片失敗保留active且相同識別只抓curre
     } finally { await server.close(); store.close(); }
   }
 });
+
+// Scenario: two revisions share paths and one file is deleted. Purpose: isolate records and preserve bytes after reopening.
+test('UnitT95_單檔依revision及路徑隔離並可重開', async () => {
+  const { indexedDB } = setup(); const { createReleaseStore } = require('../../extension/shared/snapshot-store.js');
+  const a = 'a'.repeat(64), b = 'b'.repeat(64); let store = createReleaseStore({ indexedDB });
+  await store.writeManifest(a, { dataRevision: a, files: [{ path: 'domains/a.json' }] });
+  await store.writeFile(a, 'domains/a.json', Uint8Array.of(1, 2));
+  await store.writeFile(b, 'domains/a.json', Uint8Array.of(3));
+  await store.writeFile(a, 'domains/b.json', Uint8Array.of(4));
+  await store.deleteFile(a, 'domains/a.json'); store.close(); store = createReleaseStore({ indexedDB });
+  assert.equal(await store.readFile(a, 'domains/a.json'), null);
+  assert.deepEqual(await store.readFile(b, 'domains/a.json'), Uint8Array.of(3));
+  assert.deepEqual(await store.readFile(a, 'domains/b.json'), Uint8Array.of(4));
+  assert.equal((await store.readManifest(a)).dataRevision, a); assert.equal(await store.readManifest(b), null);
+  await assert.rejects(store.writeFile(a, 'domains/../bad.json', Uint8Array.of(1)));
+  await assert.rejects(store.readManifest('bad')); store.close();
+});
+// Scenario: a blocked open completes after a new connection, and another open fails then retries.
+// Purpose: stale connections cannot replace a working handle; retries perform real store transactions.
+test('UnitT96_晚到連線不覆蓋成功交易且失敗後可重試', async () => {
+  const { createReleaseStore } = require('../../extension/shared/snapshot-store.js'); const requests = [];
+  const indexedDB = { open() { const r = {}; requests.push(r); return r; } }; const store = createReleaseStore({ indexedDB });
+  const revision = 'a'.repeat(64); let closed = 0; let transactions = 0;
+  const handle = () => ({ close() { closed++; }, transaction() { transactions++; const tx = { objectStore() { return { get() { const req = {}; setImmediate(() => {req.result = {manifest:{dataRevision:revision}}; req.onsuccess(); tx.oncomplete();}); return req; } }; } }; return tx; } });
+  const first = store.readManifest(revision); requests[0].onblocked(); await assert.rejects(first, {code:'IDB_BLOCKED'});
+  let aborted = 0; requests[0].transaction = {abort() {aborted++;}}; requests[0].onupgradeneeded(); assert.equal(aborted, 1);
+  const second = store.readManifest(revision); const active = handle(); requests[1].result = active; requests[1].onsuccess(); assert.equal((await second).dataRevision, revision);
+  requests[0].result = handle(); requests[0].onsuccess(); assert.equal(closed, 1);
+  assert.equal((await store.readManifest(revision)).dataRevision, revision); assert.equal(transactions, 2); assert.equal(requests.length, 2);
+  store.close(); const failed = store.readManifest(revision); requests[2].onerror(); await assert.rejects(failed, {code:'IDB_UNAVAILABLE'});
+  const retried = store.readManifest(revision); requests[3].result = handle(); requests[3].onsuccess(); assert.equal((await retried).dataRevision, revision); assert.equal(transactions, 3); store.close();
+});
+// Scenario: the browser forcibly closes a handle, then an old close event arrives after reconnection.
+// Purpose: reopen after forced closure without discarding the current connection when an old event arrives.
+test('UnitT97_強制關閉後重連且過期close不清除新連線', async () => {
+  const { createReleaseStore } = require('../../extension/shared/snapshot-store.js'); const requests = [];
+  const indexedDB = { open() { const request = {}; requests.push(request); return request; } }; const store = createReleaseStore({indexedDB});
+  const revision = 'b'.repeat(64); let transactions = 0;
+  const handle = () => ({ close() {}, transaction() { transactions++; const tx = { objectStore() { return { get() { const req = {}; setImmediate(() => {req.result = {manifest:{dataRevision:revision}}; req.onsuccess(); tx.oncomplete();}); return req; } }; } }; return tx; } });
+  const first = store.readManifest(revision); const old = handle(); requests[0].result = old; requests[0].onsuccess(); assert.equal((await first).dataRevision, revision);
+  old.onclose(); const second = store.readManifest(revision); assert.equal(requests.length, 2); const current = handle(); requests[1].result = current; requests[1].onsuccess(); assert.equal((await second).dataRevision, revision);
+  old.onclose(); const finalRead = store.readManifest(revision); assert.equal(requests.length, 2); assert.equal((await finalRead).dataRevision, revision); assert.equal(transactions, 3); store.close();
+});

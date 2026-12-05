@@ -2,14 +2,15 @@
 // serialize; readwrite maps are committed together or discarded on abort.
 function memoryIndexedDB() {
   const databases = new Map();
-  return { databases, open(name) {
+  return { databases, open(name, version = 1) {
     const request = {};
     setImmediate(() => {
       let db = databases.get(name); const fresh = !db;
       if (!db) {
         const maps = new Map(); const keyPaths = new Map(); const queue = []; let busy = false;
-        db = { maps, keyPaths, objectStoreNames: { contains: k => maps.has(k) }, close() {},
+        db = { version: 0, maps, keyPaths, objectStoreNames: { contains: k => maps.has(k) }, close() {},
           createObjectStore(k, options) { maps.set(k, new Map()); keyPaths.set(k, options.keyPath); },
+          deleteObjectStore(k) { maps.delete(k); keyPaths.delete(k); },
           transaction(names, mode) {
             const allowed = typeof names === 'string' ? [names] : names;
             let working; let aborted = false; const jobs = [];
@@ -46,7 +47,7 @@ function memoryIndexedDB() {
         databases.set(name, db);
       }
       request.result = db;
-      if (fresh) request.onupgradeneeded?.();
+      if (version > db.version) { db.version = version; request.onupgradeneeded?.(); }
       request.onsuccess?.();
     });
     return request;
