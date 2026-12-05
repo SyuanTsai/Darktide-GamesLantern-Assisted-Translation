@@ -2,7 +2,11 @@
 
 ## W16 release history
 
-The final `0.2.33` clean-index ZIP is retained as historical evidence at `F:\GitFile\Persion - Games\DarkTide-Web\.tmp\w16-startup-20261028\a02\upload-kit-0.2.33-ready\darktide-gameslantern-zh-tw-0.2.33.zip` with SHA-256 `2dfaa04cc3d6f2420855a49a1ac9dc49b5cdc2ef1f7115eb17d78966b7da77f9`. For upload, verify the existing Web Store item, its published version, contact details and listing selections, then build and verify `0.2.37` using the steps below. If the published version is already `0.2.37` or higher, build the next valid version above it. No Store upload or submission is recorded.
+SYP-805 verified the unpacked `0.2.37` on-demand reader from commit `29776f0c12ee1c58104ef5715250da7bdb4440c7`, merged in PR #26 as `08106d2f63807c181b2f7694c2614a1a7b53c857`. The tested ZIP SHA-256 was `c854811149ad81a7a1f4c50fceabbd6ab712a6dfc46a5b8e98c87b6a44d3a68b`. These are [local test and live-site results](https://syuantsai.atlassian.net/browse/SYP-805?focusedCommentId=14219). Use the Dashboard to verify Store review and publication as separate milestones. For a Store update, verify the existing item, its published version, contact details and listing selections before building and verifying the upload ZIP.
+
+### Earlier W16 packages
+
+The final `0.2.33` clean-index ZIP is retained as historical evidence at `F:\GitFile\Persion - Games\DarkTide-Web\.tmp\w16-startup-20261028\a02\upload-kit-0.2.33-ready\darktide-gameslantern-zh-tw-0.2.33.zip` with SHA-256 `2dfaa04cc3d6f2420855a49a1ac9dc49b5cdc2ef1f7115eb17d78966b7da77f9`.
 
 The A01 W16 production package suite passed 7/7 on the fixed W15 baseline, including a fresh-profile MV3 ZIP install, raw baseline verification, and offline reads. Its controlled-DOM integration verifies exact Brain Rupture list/detail and chainaxe matches, original-text restoration, a changed-description rejection, and an unmatched lasgun remaining original. The W11 DOM suite passed 9/9, including the existing unselected-candidate compatibility case and native `href`/image `alt` identity changes that remain untranslated until the original identity returns. These captured-DOM results are not live GamesLantern page results.
 
@@ -19,12 +23,11 @@ Root verified the final ZIP on the real GamesLantern `/weapon-blessing-traits` p
 Run from a clean Windows checkout with the repository's existing Node runtime and dependencies. Do not install or update packages for this procedure.
 
 ```powershell
-npm run icons:w16:render
 npm run test:w16:package
-npm run package:w16:release -- --version 0.2.37 --output-dir <new-absolute-output-directory>
+npm run package:w16:release -- --version 0.2.38 --output-dir <new-absolute-output-directory>
 ```
 
-The output directory must not already exist and should be outside the repository. If the existing Store version is at least `0.2.37`, use the next valid version above the actual listing. The builder accepts one to four canonical integer components, each no greater than 65535, rejects leading zeros and the all-zero version, and does not determine whether the chosen version is newer than the Store listing.
+The output directory must not already exist and should be outside the repository. The packager checks the repository's committed PNGs against fixed hashes and dimensions. Use `0.2.38` when the existing Store version is lower. If the Store has already published `0.2.38` or higher, use the next valid version above the actual listing. The builder accepts one to four canonical integer components, each no greater than 65535, rejects leading zeros and the all-zero version, and does not determine whether the chosen version is newer than the Store listing.
 
 Keep `package-receipt.json` with the ZIP outside the upload. Confirm its `extensionVersion`, package file inventory and `archive.sha256`. The receipt records the local artifact.
 
@@ -36,8 +39,8 @@ Use a fresh Chrome profile or a dedicated test browser. In `chrome://extensions`
 
 Before considering an artifact ready for review, verify:
 
-- with network enabled, the extension selects the game version from `/source-data/current.json`, loads the skills and weapons indexes and detail files through `/version.json` and `/data/<rev>/manifest.json`, and downloads blessings, terms, and weapons from the earlier model-index release through `/source-data/<gameVersion>/`. Verify that the requests use the fixed host, omit credentials, and reject redirects.
-- after a successful download, the verified local snapshot can be reopened while offline;
+- with network enabled, the extension starts with `/version.json`, verifies the selected `/data/<rev>/manifest.json` against its published SHA-256, and pins the revision for the page. It reads the needed skills, blessings, or weapons index, the terms file and any declared term-rules file. Verify that individual skill, blessing or weapon-family files are read as needed from that revision, with the size and SHA-256 from the manifest. All data requests are GETs to the fixed HTTPS host with credentials omitted and redirects rejected.
+- once the necessary files are cached in IndexedDB version 2, the extension can reuse those verified files while offline. After activation, the extension prunes cached files for revisions that are no longer active for any data category and game version.
 - a page with no exact, approved native identity match keeps its original text and does not gain owned translation details;
 - the blessing reference reader, if used, shows the local snapshot version;
 - “切回原文” and disable restore the original page content;
@@ -53,11 +56,11 @@ The single purpose for the listing is: “Display reversible Traditional Chinese
 - the fixed data-site host permission and the exact content-script matches shown in the generated manifest;
 - local processing of supported page paths and native game-item fields for exact matching;
 - public JSON retrieval from the fixed HTTPS data origin with credentials omitted;
-- verified snapshots stored locally in the extension's IndexedDB;
+- verified release manifests and per-file cache retained locally in the extension's IndexedDB, along with the active data revisions and update state;
 - no account, analytics SDK, advertising, form submission, or extension upload of page contents;
 - ordinary network metadata may be visible to the data site and to GamesLantern for the user's direct site visit.
 
-Use the packaged `PRIVACY.md` as the policy text when preparing the listing. Add the publicly reachable policy URL, developer contact method, current item ID, current Store version, selected privacy disclosures, screenshots, and final ZIP SHA to the review record after checking each value in the actual dashboard. This document does not assert that any dashboard choice was selected or submitted.
+Before submitting, verify that the publicly reachable HTTPS privacy policy linked in the existing Store item can be read without signing in and matches the packaged `PRIVACY.md`. If the listing links to the repository's public `main` policy, the policy change must reach that branch before the check. Record the policy URL, developer contact method, item ID, current Store version, selected privacy disclosures, screenshots, source commit, ZIP SHA-256 and package receipt. The receipt stays with the release evidence. Upload the ZIP through the verified existing item. Record the approved version and time of publication to all intended users from the Dashboard after release.
 
 References: [Chrome Web Store preparation](https://developer.chrome.com/docs/webstore/prepare), [manifest version](https://developer.chrome.com/docs/extensions/reference/manifest/version), [manifest icons](https://developer.chrome.com/docs/extensions/reference/manifest/icons), [privacy practices](https://developer.chrome.com/docs/webstore/cws-dashboard-privacy), and [Chrome Web Store User Data FAQ](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq).
 
