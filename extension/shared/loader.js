@@ -112,7 +112,7 @@
     }
   }
 
-  async function readBounded(response, label, maxBytes, downloaded, signal) {
+  async function readBounded(response, label, maxBytes, downloaded, signal, sizeCode) {
     if (!response.body || typeof response.body.getReader !== 'function') fail(label + ' response body is not a readable stream');
     const reader = response.body.getReader();
     const chunks = [];
@@ -132,7 +132,7 @@
         const chunk = result.value instanceof Uint8Array ? result.value : new Uint8Array(result.value);
         if (chunk.byteLength === 0) continue;
         length += chunk.byteLength;
-        if (length > maxBytes) fail(label + ' exceeds the ' + formatByteLimit(maxBytes) + ' limit');
+        if (length > maxBytes) fail(label + ' exceeds the ' + formatByteLimit(maxBytes) + ' limit', sizeCode);
         if (downloaded) {
           checkDownloadSize(downloaded, chunk.byteLength);
           downloaded.value += chunk.byteLength;
@@ -181,7 +181,7 @@
     }
     if (options.allow404 && response && response.status === 404 && response.redirected === false && response.url === url.href) return null;
     assertJsonResponse(response, url, label, options.binary);
-    return readBounded(response, label, maxBytes, downloaded, signal);
+    return readBounded(response, label, maxBytes, downloaded, signal, options.sizeCode);
   }
 
   const PART_BYTES = 20 * 1024 * 1024;
@@ -587,8 +587,13 @@
       const bytes = await fetchJsonBytes(fetchImpl, fixedUrl(pointer.manifest_path), 'Web manifest', WEB_MANIFEST_BYTES, null, internalSignal, { cache: 'default' });
       if (await sha256(bytes, cryptoApi) !== pointer.manifest_sha256) fail('Web manifest SHA-256 mismatch');
       const manifest = decodeJson(bytes, 'Web manifest');
+      return restoreRelease({ manifest, dataRevision: pointer.data_revision, gameVersion: selectedVersion, cryptoApi });
+    }, CURRENT_TIMEOUT_MS);
+  }
+  async function restoreRelease({ manifest: input, dataRevision: expectedRevision, gameVersion, cryptoApi = globalThis.crypto } = {}) {
+    const manifest = structuredClone(input);
       if (!isObject(manifest) || manifest.schemaVersion !== '3.1.0') fail('Web manifest schemaVersion must be 3.1.0');
-      if (manifest.gameVersion !== selectedVersion || manifest.dataRevision !== pointer.data_revision) fail('Web manifest identity mismatch');
+      if ((gameVersion !== undefined && manifest.gameVersion !== gameVersion) || manifest.dataRevision !== expectedRevision) fail('Web manifest identity mismatch');
       const { dataRevision, ...fields } = manifest;
       if (await sha256(new TextEncoder().encode(JSON.stringify(fields, null, 2) + '\n'), cryptoApi) !== dataRevision) fail('Web manifest dataRevision hash mismatch');
       const source = manifest.source;
@@ -610,7 +615,6 @@
       const release = Object.freeze({ manifest: freezeRelease(manifest) });
       verifiedReleases.set(release, { dataRevision, rows });
       return release;
-    }, CURRENT_TIMEOUT_MS);
   }
   async function fetchReleaseFile({ release, path, fetchImpl = globalThis.fetch, signal, cryptoApi = globalThis.crypto } = {}) {
     const verified = release && verifiedReleases.get(release);
@@ -618,12 +622,23 @@
     if (!safeDomainPath(path) || !verified.rows.has(path)) fail('release file path is invalid or undeclared');
     const row = verified.rows.get(path);
     return withDeadline(signal, async internalSignal => {
-      const bytes = await fetchJsonBytes(fetchImpl, fixedUrl('/data/' + verified.dataRevision + '/' + path), 'Web release file', row.sizeBytes, null, internalSignal, { cache: 'default', allow404: true });
+      const bytes = await fetchJsonBytes(fetchImpl, fixedUrl('/data/' + verified.dataRevision + '/' + path), 'Web release file', row.sizeBytes, null, internalSignal, { cache: 'default', allow404: true, sizeCode: 'RELEASE_FILE_SIZE_MISMATCH' });
       if (bytes === null) fail('Web release file HTTP status is not 200: 404', 'RELEASE_FILE_NOT_FOUND');
-      if (bytes.length !== row.sizeBytes) fail('Web release file size mismatch');
-      if (await sha256(bytes, cryptoApi) !== row.sha256) fail('Web release file SHA-256 mismatch');
-      return { bytes, document: decodeJson(bytes, 'Web release file') };
+      return verifyReleaseFile({ release, path, bytes, cryptoApi });
     }, CURRENT_TIMEOUT_MS);
+  }
+  async function verifyReleaseFile({ release, path, bytes: input, cryptoApi = globalThis.crypto } = {}) {
+    const verified = release && verifiedReleases.get(release);
+    if (!verified) fail('release must be verified by this loader');
+    if (!safeDomainPath(path) || !verified.rows.has(path)) fail('release file path is invalid or undeclared');
+    const row = verified.rows.get(path);
+    const bytes = asBytes(input, 'release file').slice();
+    if (bytes.length !== row.sizeBytes) fail('Web release file size mismatch', 'RELEASE_FILE_SIZE_MISMATCH');
+    if (await sha256(bytes, cryptoApi) !== row.sha256) fail('Web release file SHA-256 mismatch', 'RELEASE_FILE_HASH_MISMATCH');
+    let document;
+    try { document = decodeJson(bytes, 'Web release file'); }
+    catch (error) { fail(error.message, 'RELEASE_FILE_JSON_INVALID'); }
+    return { bytes, document };
   }
   async function fetchCurrent({ fetchImpl = globalThis.fetch, signal } = {}) {
     return withDeadline(signal, async internalSignal => {
@@ -656,5 +671,5 @@
   async function verifyStoredSnapshot({ currentBytes, files, cryptoApi = globalThis.crypto } = {}) {
     return inspectRaw({ currentBytes, files, cryptoApi });
   }
-  return Object.freeze({ ORIGIN, CURRENT_URL, CATEGORIES, LIMITS, fetchCurrent, fetchRelease, fetchReleaseFile, downloadSnapshot, verifyStoredSnapshot, sameIdentity });
+  return Object.freeze({ ORIGIN, CURRENT_URL, CATEGORIES, LIMITS, fetchCurrent, fetchRelease, restoreRelease, fetchReleaseFile, verifyReleaseFile, downloadSnapshot, verifyStoredSnapshot, sameIdentity });
 });
