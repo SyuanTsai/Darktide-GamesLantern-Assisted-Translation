@@ -12,7 +12,7 @@ function withSkills(count) {
   return data;
 }
 
-function fakeSkillDownload(data, routes, onShard = async () => {}) {
+function fakeSkillDownload(data, routes, onShard = async () => {}, cryptoApi = webcrypto) {
   const calls = [];
   const fetchImpl = async (url, init) => {
     const pathname = new URL(url).pathname;
@@ -24,7 +24,7 @@ function fakeSkillDownload(data, routes, onShard = async () => {}) {
       headers: { 'content-type': 'application/json; charset=utf-8' } });
     return { status: response.status, ok: response.ok, redirected: false, url, headers: response.headers, body: response.body };
   };
-  return { calls, snapshot: loader.downloadSnapshot({ ...raw(data), fetchImpl, cryptoApi: webcrypto }) };
+  return { calls, snapshot: loader.downloadSnapshot({ ...raw(data), fetchImpl, cryptoApi }) };
 }
 
 // Scenario: Web's latest release differs from current and three shard rows are in reverse index order.
@@ -80,12 +80,45 @@ test('UnitT60_拒絕技能分檔雜湊ID筆數及欄位異常', async () => {
   for (const [options, message] of [
     [{ editManifest: m => { m.files.find(row => row.kind === 'skill').sha256 = '0'.repeat(64); } }, /skill shard.*SHA-256 mismatch/],
     [{ editShard: (doc, i) => { if (i === 1) doc.items[0].id = 'wrong'; } }, /skill shard.*item id mismatch/],
-    [{ editShard: (doc, i) => { if (i === 1) doc.items.push(doc.items[0]); } }, /skill shard.*exactly one item/],
-    [{ editShard: (doc, i) => { if (i === 1) doc.extra = 'wrong'; } }, /skill shard.*top-level fields mismatch/]
+    [{ editShard: (doc, i) => { if (i === 1) doc.items.push(doc.items[0]); } }, /skill shard.*exactly one item/]
   ]) {
     const { routes } = skillTransport(data, options);
     const { calls, snapshot } = fakeSkillDownload(data, routes);
     await assert.rejects(snapshot, message);
+    assert.ok(!calls.some(path => path.startsWith('/source-data/')));
+  }
+
+  const invalidShard = 1;
+  const { routes, shardPaths } = skillTransport(data, {
+    editShard(document, index) {
+      if (index === invalidShard) document.extra = 'wrong';
+    }
+  });
+  for (const [firstIndex, expectedError] of [
+    [0, /skill shard.*top-level fields mismatch/],
+    [invalidShard, { code: 'SOURCE_DATA_INVALID', message: 'object keys is invalid' }]
+  ]) {
+    const firstPath = shardPaths[firstIndex];
+    const firstBytes = Buffer.from(routes[firstPath].body);
+    let releaseOtherShards;
+    const firstShardReady = new Promise(resolve => { releaseOtherShards = resolve; });
+    const servedShards = [];
+    const cryptoApi = { subtle: {
+      async digest(algorithm, bytes) {
+        const digest = await webcrypto.subtle.digest(algorithm, bytes);
+        // Let the first shard finish validation before the other responses are released.
+        if (Buffer.from(bytes).equals(firstBytes)) setImmediate(releaseOtherShards);
+        return digest;
+      }
+    } };
+    const { calls, snapshot } = fakeSkillDownload(data, routes, async pathname => {
+      if (pathname !== firstPath) await firstShardReady;
+      servedShards.push(pathname);
+    }, cryptoApi);
+
+    await assert.rejects(snapshot, expectedError);
+    await firstShardReady;
+    assert.equal(servedShards[0], firstPath);
     assert.ok(!calls.some(path => path.startsWith('/source-data/')));
   }
 });
