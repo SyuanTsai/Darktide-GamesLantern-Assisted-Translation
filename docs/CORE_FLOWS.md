@@ -2,7 +2,7 @@
 
 本表用於防止新架構只以自己的測試驗收，而未以舊版 0.2.30 為基準造成流程退化。基準為舊版 0.2.30（本機 main b18f5ee）及新架構（origin/main）；下表是驗收要求，並非宣稱目前全部達標。
 
-每個影響行為的 PR 合併前應重新檢查相關條目。自動檢查標準入口為 `npm run test:source-data`；此入口略過原生瀏覽器案例，須依既有流程另跑 `npm run test:w10:idb`、`npm run test:w11:dom`、`npm run test:w10:mv3` 與 `npm run test:w11:mv3`。使用 Node.js 原生 `node:test` runner。實機檢查保留以驗證真實網站與載入時序。現行資料載入由 [client.js](../extension/shared/client.js)、[service-worker.js](../extension/shared/service-worker.js) 與 [production-dataset.js](../extension/shared/production-dataset.js) 實作；同版實作驗收來源為 [SYP-805 #14219](https://syuantsai.atlassian.net/browse/SYP-805?focusedCommentId=14219)，資料發布契約見 [SYP-809 發布契約](https://github.com/SyuanTsai/DarkTide-Web/blob/main/docs/contracts/data-publication.md)。
+每個影響行為的 PR 合併前應重新檢查相關條目。自動檢查標準入口為 `npm run test:source-data`，也包含原生瀏覽器案例。若執行環境缺少必要的 Playwright 或瀏覽器而略過案例，請配置既有 runtime，再執行 `npm run test:w10:idb`、`npm run test:w11:dom`、`npm run test:w10:mv3` 與 `npm run test:w11:mv3`，確認案例均未略過。使用 Node.js 原生 `node:test` runner。實機檢查保留以驗證真實網站與載入時序。現行資料載入由 [client.js](../extension/shared/client.js)、[service-worker.js](../extension/shared/service-worker.js) 與 [production-dataset.js](../extension/shared/production-dataset.js) 實作；同版實作驗收來源為 [SYP-805 #14219](https://syuantsai.atlassian.net/browse/SYP-805?focusedCommentId=14219)，資料發布契約見 [SYP-809 發布契約](https://github.com/SyuanTsai/DarkTide-Web/blob/main/docs/contracts/data-publication.md)。
 
 ## 核心流程
 
