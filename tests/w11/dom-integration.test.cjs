@@ -55,3 +55,116 @@ test('InterT20_內嵌勘誤重掃穩定且原站變更還原',async t=>{
   }
  }finally{await browser.close();}
 });
+
+// Scenario: the build editor removes a skill's native tooltip as the pointer leaves its icon.
+// Purpose: keep the matched details reachable, scrollable and dismissible without changing native clicks.
+test('InterT30_滑鼠從技能圖示移到提示框仍可展開詳細說明', async t => {
+  let runtime;
+  try { runtime = loadRuntime(); } catch (error) { t.skip(error.message); return; }
+  const browser = await runtime.playwright.chromium.launch({ executablePath: runtime.executablePath, headless: true });
+  try {
+    // Given the build editor's tooltip shape and lifetime, with two different skill details.
+    const data = displayFixture();
+    data.skills.items[0].explanation.effect = Array.from({ length: 35 }, (_, index) => `第一項效果 ${index + 1}`).join('\n');
+    data.skills.items[1].name.zh = '另一項';
+    data.skills.items[1].official = { en: 'Other English description.\n\nAnother paragraph.', zh: '另一項中文描述。\n\n另一個段落。' };
+    data.skills.items[1].explanation.effect = '第二項效果';
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+    await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+      <meta charset="utf-8">
+      <style>
+        .talent { position: fixed; top: 350px; }
+        #first { left: 325px; } #second { left: 620px; }
+        .fixed { position: fixed; width: 320px; bottom: 258px; padding: 16px; background: #233022; color: white; }
+        .pointer-events-none { pointer-events: none; }
+      </style>
+      <main id="darktide-build-editor">
+        <h2>Talent Tree Patch</h2><div><button class="bg-primary/20">Live</button></div>
+        <button id="first" class="talent">First skill</button>
+        <button id="second" class="talent">Second skill</button>
+        <output>0</output>
+      </main>` }));
+    await page.goto('https://darktide.gameslantern.com/build-editor');
+    await page.addStyleTag({ content: source('display.css') });
+    for (const file of files) await page.addScriptTag({ content: source(file) });
+    await page.evaluate(data => {
+      const root = document.querySelector('main');
+      const output = root.querySelector('output');
+      for (const [index, trigger] of Array.from(root.querySelectorAll('.talent')).entries()) {
+        const item = data.skills.items[index];
+        let tooltip;
+        trigger.addEventListener('pointerenter', () => {
+          tooltip = document.createElement('div');
+          tooltip.className = 'fixed max-w-sm w-full pointer-events-none';
+          tooltip.style.left = `${index ? 450 : 220}px`;
+          const name = document.createElement('div');
+          name.className = 'text-lg';
+          name.textContent = item.name.en;
+          const description = document.createElement('div');
+          description.className = 'font-normal';
+          for (const [paragraphIndex, paragraph] of item.official.en.split('\n\n').entries()) {
+            if (paragraphIndex) description.append(document.createElement('br'), document.createElement('br'));
+            description.append(paragraph);
+          }
+          tooltip.append(name, description);
+          root.append(tooltip);
+        });
+        trigger.addEventListener('pointerleave', () => tooltip.remove());
+        trigger.addEventListener('click', () => { output.value = Number(output.value) + 1; });
+      }
+      const snapshot = W10SourceDataContract.validateSnapshot({
+        current: data.current, documents: Object.fromEntries(['skills', 'weapons', 'blessings', 'terms'].map(key => [key, data[key]]))
+      });
+      const models = W11Presentation.buildSkillViewModels(snapshot);
+      globalThis.controller = W11DomController.createDomController({ document, releaseResolver: {
+        initialize: async () => ({ status: 'ready', identity: snapshot.identity }),
+        findSkill: async observation => models.find(model => W11Presentation.matchesSkillObservation(model, observation)),
+        findWeapon: async () => null
+      } });
+      return controller.start();
+    }, data);
+
+    // When the browser moves the pointer across the gap between the skill and the visible disclosure.
+    const trigger = page.getByRole('button', { name: 'First skill' });
+    await trigger.hover();
+    const summary = page.locator('summary').filter({ hasText: '詳細說明' });
+    assert.equal(await page.locator('.fixed').count(), 1);
+    await summary.waitFor({ state: 'visible', timeout: 2500 });
+    const target = await summary.boundingBox();
+    await page.mouse.move(target.x + 30, target.y + target.height / 2, { steps: 12 });
+
+    // Then the native tooltip can disappear while the correct detail remains actionable.
+    assert.equal(await page.locator('.fixed').count(), 0);
+    assert.equal(await summary.isVisible(), true, 'the pointer handoff removed the visible disclosure');
+    await page.mouse.click(target.x + 30, target.y + target.height / 2);
+    const expanded = page.locator('details[open]');
+    assert.equal(await expanded.count(), 1);
+    assert.match(await expanded.textContent(), /第一項效果 35/);
+    const panel = page.locator('[data-w11-owned="details"]');
+    await page.mouse.wheel(0, 310);
+    await page.waitForFunction(() => document.querySelector('[data-w11-owned="details"]').scrollTop > 0, null, { timeout: 1500 });
+    await page.keyboard.press('Escape');
+    await summary.waitFor({ state: 'hidden', timeout: 1500 });
+
+    await trigger.click();
+    assert.equal(await page.locator('output').textContent(), '1');
+    await summary.waitFor({ state: 'visible', timeout: 2500 });
+    await summary.click();
+    assert.match(await expanded.textContent({ timeout: 1500 }), /第一項效果 1/);
+    await summary.click();
+    assert.equal(await expanded.count(), 0);
+    await summary.click();
+    assert.match(await expanded.textContent({ timeout: 1500 }), /第一項效果 1/);
+    await page.getByRole('button', { name: 'Second skill' }).hover();
+    assert.equal(await page.locator('.fixed').count(), 1);
+    await summary.waitFor({ state: 'visible', timeout: 2500 });
+    await summary.click();
+    const secondDetails = await expanded.textContent({ timeout: 1500 });
+    assert.match(secondDetails, /第二項效果/);
+    assert.doesNotMatch(secondDetails, /第一項效果/);
+    await page.evaluate(() => controller.setEnabled(false));
+    assert.equal(await panel.count(), 0);
+    await trigger.hover();
+    assert.equal(await page.locator('.text-lg').textContent(), 'Example');
+  } finally { await browser.close(); }
+});

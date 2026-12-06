@@ -97,6 +97,7 @@
     }
 
     function restoreAll() {
+      mutatePresentation(() => dom.dismissTooltipDetails?.());
       for (const [anchor, record] of records) {
         mutatePresentation(() => dom.restore(record));
         records.delete(anchor);
@@ -201,7 +202,7 @@
           || (typeof record.isCurrent === 'function' && !record.isCurrent());
         if (!entry || identityChanged || changed || !sourceStillMatches) {
           if (identityChanged) blockedSlots.set(anchor, record.identityKey);
-          mutatePresentation(() => dom.restore(record));
+          mutatePresentation(() => dom.restore(record, { preserveTooltip: anchor.isConnected === false }));
           records.delete(anchor);
         }
       }
