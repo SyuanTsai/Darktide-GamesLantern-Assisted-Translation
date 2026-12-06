@@ -261,7 +261,7 @@
       || textNodes(names[0]).filter(node => !isOwned(node)).length !== 1 || hasUnownedNameElement(names[0], isOwned)
       || descriptions[0].querySelector('script, style, iframe, object, embed, template')
       || !supportedDescription(descriptions[0])) return null;
-    return { nameElement: names[0], descriptionElement: descriptions[0], tooltip: true };
+    return { nameElement: names[0], descriptionElement: descriptions[0], tooltip: true, buildTooltip: isBuildTooltip };
   }
 
   function hasKnownAbilityDetailShape(container, isOwned = () => false) {
@@ -677,6 +677,7 @@
   function createDomAdapter({ document = globalThis.document } = {}) {
     if (!document || typeof document.createElement !== 'function') throw new TypeError('a DOM document is required');
     const owned = new WeakSet();
+    let tooltipDetails = null;
     function isOwned(node) { return owned.has(node); }
     function registerOwned(node) {
       owned.add(node);
@@ -705,6 +706,74 @@
         imageAlt: slot.image.alt,
         imageSrc: slot.image.currentSrc || slot.image.src
       });
+    }
+
+    function dismissTooltipDetails() {
+      tooltipDetails?.dispose();
+    }
+
+    function trackBuildTooltipDetails(anchor, panel) {
+      dismissTooltipDetails();
+      const view = document.defaultView;
+      if (!panel?.querySelector('summary') || !document.body || typeof view?.AbortController !== 'function') return null;
+      const editor = anchor.closest('#darktide-build-editor');
+      const listeners = new view.AbortController();
+      const capture = { capture: true, signal: listeners.signal };
+      const gap = 16;
+      let detached = false;
+
+      function dispose() {
+        listeners.abort();
+        if (detached) panel.remove();
+        if (tooltipDetails === interaction) tooltipDetails = null;
+      }
+
+      function closeWithEscape(event) {
+        if (event.key === 'Escape') dispose();
+      }
+
+      function transfer(event) {
+        if (event.pointerType !== 'mouse' || !anchor.isConnected || !event.relatedTarget || !editor.contains(event.target)) return;
+        const bounds = anchor.getBoundingClientRect();
+        const nearTooltip = point => point.clientX >= bounds.left - gap && point.clientX <= bounds.right + gap
+          && point.clientY >= bounds.top - gap && point.clientY <= bounds.bottom + gap;
+        if (!nearTooltip(event)) return;
+
+        // The editor owns the tooltip and removes it as the pointer leaves the icon.
+        // Move only our disclosure before that happens and leave native events intact.
+        const rect = panel.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        document.removeEventListener('pointerout', transfer, true);
+        const top = Math.max(8, Math.min(rect.top, view.innerHeight - 64));
+        const left = Math.max(8, Math.min(rect.left, view.innerWidth - rect.width - 8));
+        panel.classList.add('w11-extension-detached-tooltip');
+        panel.style.top = `${top}px`;
+        panel.style.left = `${left}px`;
+        panel.style.width = `${Math.min(rect.width, view.innerWidth - left - 8)}px`;
+        panel.style.maxHeight = `min(24rem, ${view.innerHeight - top - 8}px)`;
+        document.body.append(panel);
+        detached = true;
+
+        let entered = false;
+        document.addEventListener('pointermove', move => {
+          if (panel.contains(move.target)) entered = true;
+          else if (entered || !nearTooltip(move)) dispose();
+        }, capture);
+        document.addEventListener('pointerdown', down => {
+          if (!panel.contains(down.target)) dispose();
+        }, capture);
+        document.addEventListener('scroll', scroll => {
+          if (!panel.contains(scroll.target)) dispose();
+        }, capture);
+        document.addEventListener('keydown', closeWithEscape, capture);
+        view.addEventListener('resize', dispose, { signal: listeners.signal });
+        view.addEventListener('blur', dispose, { signal: listeners.signal });
+      }
+
+      const interaction = { dispose, isDetached: () => detached && panel.isConnected };
+      tooltipDetails = interaction;
+      document.addEventListener('pointerout', transfer, capture);
+      return interaction;
     }
 
     function applySkill(slot, model) {
@@ -784,7 +853,9 @@
         if (slot.tooltip || slot.detail) slot.descriptionElement.parentNode.insertBefore(details, slot.descriptionElement.nextSibling);
         else slot.anchor.parentNode.insertBefore(details, slot.anchor.nextSibling);
       }
+      const interaction = slot.buildTooltip ? trackBuildTooltipDetails(slot.anchor, details) : null;
       return { anchor: slot.anchor, changes, details, ownedNodes, identityKey: slot.identityKey,
+        ...(interaction ? { tooltipInteraction: interaction } : {}),
         ...(descriptionChange ? { descriptionChange, isCurrent: () => hasWrittenStructure(descriptionChange) } : {}) };
     }
 
@@ -811,8 +882,10 @@
       return { anchor: slot.heading, changes, ownedNodes: [panel], identityKey: slot.identityKey };
     }
 
-    function restore(record) {
+    function restore(record, { preserveTooltip = false } = {}) {
       if (!record) return;
+      const keepDetails = preserveTooltip && record.tooltipInteraction?.isDetached();
+      if (!keepDetails) record.tooltipInteraction?.dispose();
       const descriptionChange = record.descriptionChange;
       // A website rerender owns its replacement nodes. Restore our original
       // ordering only while the installed sequence still belongs to this record.
@@ -826,6 +899,7 @@
         }
       }
       for (const node of record.ownedNodes || [record.details]) {
+        if (keepDetails && node === record.details) continue;
         if (node && node.parentNode) node.parentNode.removeChild(node);
       }
     }
@@ -876,7 +950,7 @@
       return readSelectedPatchLabel(root);
     }
 
-    return Object.freeze({ applySkill, applyWeapon, collectSkillSlots: root => collectSkillSlots(root, isOwned), collectWeaponSlots, createBlessingReader, observe, observeWeapon, restore, selectedPatchLabel,
+    return Object.freeze({ applySkill, applyWeapon, collectSkillSlots: root => collectSkillSlots(root, isOwned), collectWeaponSlots, createBlessingReader, dismissTooltipDetails, observe, observeWeapon, restore, selectedPatchLabel,
       patchSelectionRegion: (root = document) => patchSelectionRegion(root) });
   }
 
