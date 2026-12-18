@@ -1,0 +1,681 @@
+{
+  "provenance": {
+    "note": "Subset of DarkTide-Source-Data data/1.13.4/skills.json (commit 9b2a9b4f47cc6c6604f3617b2b5685e8126b9009) with citations and code references removed; nameReferences from DarkTide-Web content/reference/skill-name-references/1.13.4.json (commit 27676f1c1122b51d24f35832b1b6db9f9ff01507)."
+  },
+  "skills": {
+    "category": "skills",
+    "gameVersion": "1.13.4",
+    "schemaVersion": "1.2.0",
+    "sourceCommit": "e46b8926cfa3fa35503e4b80b15aab7a804314e4",
+    "textBatch": "26101089",
+    "items": [
+      {
+        "id": "darktide:skill:broker:broker_ability_focus_improved",
+        "key": "broker_ability_focus_improved",
+        "name": {
+          "en": "Enhanced Desperado",
+          "origin": "official",
+          "zh": "強化亡命之徒"
+        },
+        "official": {
+          "en": "Swaps to and reloads your Ranged Weapon, entering {talent_name:%s} for {duration:%s}s. For the duration, you count as Dodging against Ranged Attacks, Sprinting costs no Stamina, and you gain {sprint_movement_speed:%s} Sprint Speed.\n\nWhile the ability is active, reloading your weapon does not reduce your Ammo Reserve.\n\nAdditionally, Enemies within Close Range become highlighted. Killing highlighted enemies with your Ranged Weapon extends the duration by {duration_extend:%s}s. After {duration_max:%s}s, the extending becomes diminished.\n\nBase Cooldown: {cooldown:%s}s.\n\nThis is an augmented version of {default_talent:%s}.",
+          "zh": "切換並重新裝填你的遠程武器，進入{talent_name:%s}狀態，持續{duration:%s}秒。期間針對你的遠程攻擊被視作閃避成功，且衝刺不消耗耐力，並獲得{sprint_movement_speed:%s}衝刺速度。\n\n在此狀態下，重新裝填武器不會減少彈藥儲備。\n\n此外，近距離範圍內的敵人會被標示出來。使用遠程武器擊殺有標示的敵人，可延長持續時間{duration_extend:%s}秒。超過{duration_max:%s}秒後，延長效果會逐漸遞減。\n\n基礎冷卻時間：{cooldown:%s}秒。\n\n該天賦是{default_talent:%s}的強化版。"
+        },
+        "values": {
+          "archetype": "broker",
+          "icon": "content/ui/textures/icons/talents/broker/broker_talent_ability_focus_improved",
+          "maxPoints": 1,
+          "mechanics": {
+            "ability.linked.ability_group": {
+              "value": "broker_focus_stance"
+            },
+            "ability.linked.ability_template": {
+              "value": "broker_focus"
+            },
+            "ability.linked.ability_template_tweak_data.buff_to_add": {
+              "value": "broker_focus_stance_improved"
+            },
+            "ability.linked.archetypes.1": {
+              "value": "broker"
+            },
+            "ability.linked.cooldown": {
+              "value": 45
+            },
+            "ability.linked.hud_icon": {
+              "value": "content/ui/textures/icons/abilities/hud/broker/broker_ability_focus_improved"
+            },
+            "ability.linked.icon": {
+              "value": "content/ui/materials/icons/abilities/ultimate/default"
+            },
+            "ability.linked.max_charges": {
+              "value": 1
+            },
+            "ability.linked.pause_cooldown_settings.duration_tracking_buff": {
+              "value": "broker_focus_stance_improved"
+            },
+            "ability.linked.required_weapon_type": {
+              "value": "ranged"
+            },
+            "ability.linked.resource_cost_per_charge": {
+              "value": 45
+            },
+            "ability.linked.resource_regen_per_second": {
+              "value": 1
+            },
+            "ability.linked.usage_cost_type": {
+              "value": "charges"
+            },
+            "ability.selected.ability_group": {
+              "value": "broker_focus_stance"
+            },
+            "ability.selected.ability_template": {
+              "value": "broker_focus"
+            },
+            "ability.selected.ability_template_tweak_data.buff_to_add": {
+              "value": "broker_focus_stance_improved"
+            },
+            "ability.selected.archetypes.1": {
+              "value": "broker"
+            },
+            "ability.selected.cooldown": {
+              "value": 45
+            },
+            "ability.selected.hud_icon": {
+              "value": "content/ui/textures/icons/abilities/hud/broker/broker_ability_focus_improved"
+            },
+            "ability.selected.icon": {
+              "value": "content/ui/materials/icons/abilities/ultimate/default"
+            },
+            "ability.selected.max_charges": {
+              "value": 1
+            },
+            "ability.selected.pause_cooldown_settings.duration_tracking_buff": {
+              "value": "broker_focus_stance_improved"
+            },
+            "ability.selected.required_weapon_type": {
+              "value": "ranged"
+            },
+            "ability.selected.resource_cost_per_charge": {
+              "value": 45
+            },
+            "ability.selected.resource_regen_per_second": {
+              "value": 1
+            },
+            "ability.selected.usage_cost_type": {
+              "value": "charges"
+            },
+            "buff.broker_focus_stance.class_name": {
+              "value": "proc_buff"
+            },
+            "buff.broker_focus_stance.conditional_keywords.1": {
+              "value": "disable_minions_collision_during_sprint"
+            },
+            "buff.broker_focus_stance.conditional_keywords.2": {
+              "value": "disable_minions_collision_during_dodge"
+            },
+            "buff.broker_focus_stance.conditional_stat_buffs.ranged_rending_multiplier": {
+              "value": 0.15
+            },
+            "buff.broker_focus_stance.duration": {
+              "value": 10
+            },
+            "buff.broker_focus_stance.duration_per_stack": {
+              "value": 1
+            },
+            "buff.broker_focus_stance.hud_icon": {
+              "value": "content/ui/textures/icons/buffs/hud/broker/broker_broker_gunslinger_focus"
+            },
+            "buff.broker_focus_stance.hud_icon_gradient_map": {
+              "value": "content/ui/textures/color_ramps/talent_ability"
+            },
+            "buff.broker_focus_stance.hud_priority": {
+              "value": 1
+            },
+            "buff.broker_focus_stance.keywords.1": {
+              "value": "broker_combat_ability_focus"
+            },
+            "buff.broker_focus_stance.keywords.2": {
+              "value": "suppression_immune"
+            },
+            "buff.broker_focus_stance.keywords.3": {
+              "value": "count_as_dodge_vs_ranged"
+            },
+            "buff.broker_focus_stance.lerped_stat_buffs.fov_multiplier.max": {
+              "value": 1
+            },
+            "buff.broker_focus_stance.lerped_stat_buffs.fov_multiplier.min": {
+              "value": 1.1
+            },
+            "buff.broker_focus_stance.max_stacks": {
+              "value": 1
+            },
+            "buff.broker_focus_stance.max_stacks_cap": {
+              "value": 1
+            },
+            "buff.broker_focus_stance.predicted": {
+              "value": true
+            },
+            "buff.broker_focus_stance.proc_events.on_hit": {
+              "value": 1
+            },
+            "buff.broker_focus_stance.proc_events.on_kill": {
+              "value": 1
+            },
+            "buff.broker_focus_stance.proc_events.on_minion_death": {
+              "value": 1
+            },
+            "buff.broker_focus_stance.skip_tactical_overlay": {
+              "value": true
+            },
+            "buff.broker_focus_stance.specific_proc_func.on_kill": {
+              "unknown": "DYNAMIC_VALUE",
+              "value": null
+            },
+            "buff.broker_focus_stance.stat_buffs.sprint_movement_speed": {
+              "value": 0.2
+            },
+            "buff.broker_focus_stance.stat_buffs.sprinting_cost_multiplier": {
+              "value": 0
+            },
+            "buff.broker_focus_stance.sub_3_cooldown_replenish": {
+              "value": 0.5
+            },
+            "buff.broker_focus_stance.sub_3_cooldown_replenish_elite": {
+              "value": 1
+            },
+            "buff.broker_focus_stance.sub_3_cooldown_replenish_max": {
+              "value": 5
+            },
+            "buff.broker_focus_stance_improved.class_name": {
+              "value": "proc_buff"
+            },
+            "buff.broker_focus_stance_improved.conditional_keywords.1": {
+              "value": "disable_minions_collision_during_sprint"
+            },
+            "buff.broker_focus_stance_improved.conditional_keywords.2": {
+              "value": "disable_minions_collision_during_dodge"
+            },
+            "buff.broker_focus_stance_improved.conditional_stat_buffs.ranged_rending_multiplier": {
+              "value": 0.15
+            },
+            "buff.broker_focus_stance_improved.duration": {
+              "value": 10
+            },
+            "buff.broker_focus_stance_improved.duration_per_stack": {
+              "value": 1
+            },
+            "buff.broker_focus_stance_improved.hud_icon": {
+              "value": "content/ui/textures/icons/buffs/hud/broker/broker_broker_gunslinger_focus_improved"
+            },
+            "buff.broker_focus_stance_improved.hud_icon_gradient_map": {
+              "value": "content/ui/textures/color_ramps/talent_ability"
+            },
+            "buff.broker_focus_stance_improved.hud_priority": {
+              "value": 1
+            },
+            "buff.broker_focus_stance_improved.keywords.1": {
+              "value": "broker_combat_ability_focus"
+            },
+            "buff.broker_focus_stance_improved.keywords.2": {
+              "value": "suppression_immune"
+            },
+            "buff.broker_focus_stance_improved.keywords.3": {
+              "value": "count_as_dodge_vs_ranged"
+            },
+            "buff.broker_focus_stance_improved.lerped_stat_buffs.fov_multiplier.max": {
+              "value": 1
+            },
+            "buff.broker_focus_stance_improved.lerped_stat_buffs.fov_multiplier.min": {
+              "value": 1.1
+            },
+            "buff.broker_focus_stance_improved.max_stacks": {
+              "value": 1
+            },
+            "buff.broker_focus_stance_improved.max_stacks_cap": {
+              "value": 1
+            },
+            "buff.broker_focus_stance_improved.predicted": {
+              "value": true
+            },
+            "buff.broker_focus_stance_improved.proc_events.on_hit": {
+              "value": 1
+            },
+            "buff.broker_focus_stance_improved.proc_events.on_kill": {
+              "value": 1
+            },
+            "buff.broker_focus_stance_improved.proc_events.on_minion_death": {
+              "value": 1
+            },
+            "buff.broker_focus_stance_improved.skip_tactical_overlay": {
+              "value": true
+            },
+            "buff.broker_focus_stance_improved.specific_proc_func.on_kill": {
+              "unknown": "DYNAMIC_VALUE",
+              "value": null
+            },
+            "buff.broker_focus_stance_improved.stat_buffs.sprint_movement_speed": {
+              "value": 0.2
+            },
+            "buff.broker_focus_stance_improved.stat_buffs.sprinting_cost_multiplier": {
+              "value": 0
+            },
+            "buff.broker_focus_stance_improved.sub_3_cooldown_replenish": {
+              "value": 0.5
+            },
+            "buff.broker_focus_stance_improved.sub_3_cooldown_replenish_elite": {
+              "value": 1
+            },
+            "buff.broker_focus_stance_improved.sub_3_cooldown_replenish_max": {
+              "value": 5
+            },
+            "buff.broker_focus_sub_2_damage.class_name": {
+              "value": "buff"
+            },
+            "buff.broker_focus_sub_2_damage.duration": {
+              "value": 3
+            },
+            "buff.broker_focus_sub_2_damage.expiry_requests_removal": {
+              "value": true
+            },
+            "buff.broker_focus_sub_2_damage.finished_requests_removal": {
+              "value": true
+            },
+            "buff.broker_focus_sub_2_damage.hud_icon": {
+              "value": "content/ui/textures/icons/buffs/hud/broker/broker_enhanced_desperado_focused_resolve"
+            },
+            "buff.broker_focus_sub_2_damage.hud_icon_gradient_map": {
+              "value": "content/ui/textures/color_ramps/talent_ability"
+            },
+            "buff.broker_focus_sub_2_damage.hud_priority": {
+              "value": 2
+            },
+            "buff.broker_focus_sub_2_damage.max_stacks": {
+              "value": 5
+            },
+            "buff.broker_focus_sub_2_damage.predicted": {
+              "value": false
+            },
+            "buff.broker_focus_sub_2_damage.refresh": {
+              "value": "restart_shared_timer"
+            },
+            "buff.broker_focus_sub_2_damage.refresh_duration_on_remove_stack": {
+              "value": true
+            },
+            "buff.broker_focus_sub_2_damage.refresh_duration_on_stack": {
+              "value": true
+            },
+            "buff.broker_focus_sub_2_damage.removal_restarts_timer": {
+              "value": true
+            },
+            "buff.broker_focus_sub_2_damage.removed_stacks": {
+              "value": 1
+            },
+            "buff.broker_focus_sub_2_damage.skip_tactical_overlay": {
+              "value": true
+            },
+            "buff.broker_focus_sub_2_damage.stat_buffs.ranged_damage": {
+              "value": 0.03
+            },
+            "stat_rule.broker_focus_stance.conditional_stat_buffs.ranged_rending_multiplier.aggregation": {
+              "value": "additive_multiplier"
+            },
+            "stat_rule.broker_focus_stance.conditional_stat_buffs.ranged_rending_multiplier.raw": {
+              "value": 0.15
+            },
+            "stat_rule.broker_focus_stance.lerped_stat_buffs.fov_multiplier.aggregation": {
+              "value": "multiplicative_multiplier"
+            },
+            "stat_rule.broker_focus_stance.lerped_stat_buffs.fov_multiplier.raw.max": {
+              "value": 1
+            },
+            "stat_rule.broker_focus_stance.lerped_stat_buffs.fov_multiplier.raw.min": {
+              "value": 1.1
+            },
+            "stat_rule.broker_focus_stance.stat_buffs.sprint_movement_speed.aggregation": {
+              "value": "additive_multiplier"
+            },
+            "stat_rule.broker_focus_stance.stat_buffs.sprint_movement_speed.raw": {
+              "value": 0.2
+            },
+            "stat_rule.broker_focus_stance.stat_buffs.sprinting_cost_multiplier.aggregation": {
+              "value": "multiplicative_multiplier"
+            },
+            "stat_rule.broker_focus_stance.stat_buffs.sprinting_cost_multiplier.raw": {
+              "value": 0
+            },
+            "stat_rule.broker_focus_stance_improved.conditional_stat_buffs.ranged_rending_multiplier.aggregation": {
+              "value": "additive_multiplier"
+            },
+            "stat_rule.broker_focus_stance_improved.conditional_stat_buffs.ranged_rending_multiplier.raw": {
+              "value": 0.15
+            },
+            "stat_rule.broker_focus_stance_improved.lerped_stat_buffs.fov_multiplier.aggregation": {
+              "value": "multiplicative_multiplier"
+            },
+            "stat_rule.broker_focus_stance_improved.lerped_stat_buffs.fov_multiplier.raw.max": {
+              "value": 1
+            },
+            "stat_rule.broker_focus_stance_improved.lerped_stat_buffs.fov_multiplier.raw.min": {
+              "value": 1.1
+            },
+            "stat_rule.broker_focus_stance_improved.stat_buffs.sprint_movement_speed.aggregation": {
+              "value": "additive_multiplier"
+            },
+            "stat_rule.broker_focus_stance_improved.stat_buffs.sprint_movement_speed.raw": {
+              "value": 0.2
+            },
+            "stat_rule.broker_focus_stance_improved.stat_buffs.sprinting_cost_multiplier.aggregation": {
+              "value": "multiplicative_multiplier"
+            },
+            "stat_rule.broker_focus_stance_improved.stat_buffs.sprinting_cost_multiplier.raw": {
+              "value": 0
+            },
+            "stat_rule.broker_focus_sub_2_damage.stat_buffs.ranged_damage.aggregation": {
+              "value": "additive_multiplier"
+            },
+            "stat_rule.broker_focus_sub_2_damage.stat_buffs.ranged_damage.raw": {
+              "value": 0.03
+            }
+          },
+          "nodeType": "ability",
+          "params": {
+            "cooldown": {
+              "value": 45
+            },
+            "default_talent": {
+              "value": "loc_talent_broker_ability_focus"
+            },
+            "duration": {
+              "value": 10
+            },
+            "duration_extend": {
+              "value": 1
+            },
+            "duration_max": {
+              "value": 20
+            },
+            "sprint_movement_speed": {
+              "unit": "percent",
+              "value": 20
+            },
+            "talent_name": {
+              "value": "loc_talent_broker_ability_focus_improved"
+            }
+          },
+          "parents": [
+            "darktide:skill:broker:broker_passive_stimm_increased_duration"
+          ],
+          "tree": "broker_tree"
+        },
+        "errata": [],
+        "explanation": {
+          "calculation": "基礎持續時間為 10 秒，每次符合條件的擊殺原可延長 1 秒；啟動後經過 20 秒，延長幅度便開始遞減，之後隨啟動後經過的時間分階段再縮小。每次延長後的剩餘時間最多回到 10 秒。",
+          "conditions": "啟動時切換並裝滿遠程武器，進入強化亡命之徒狀態。以遠程攻擊擊殺近距離敵人可延長狀態；延長判定以攻擊類型與距離為準，不必等待敵人顯示標示。",
+          "effect": "切換並重新裝填你的遠程武器，進入強化亡命之徒狀態，持續10秒。期間針對你的遠程攻擊被視作閃避成功，且衝刺不消耗耐力，並獲得+20%衝刺速度。\n\n在此狀態下，重新裝填武器不會減少彈藥儲備。\n\n此外，近距離範圍內的敵人會被標示出來。使用遠程武器擊殺有標示的敵人，可延長持續時間1秒。超過20秒後，延長效果會逐漸遞減。\n\n基礎冷卻時間：45秒。\n\n該天賦是亡命之徒的強化版。",
+          "effectOrigin": "official",
+          "extra": "近距離內符合類型的敵人會被標示。狀態期間持用針槍，以遠程命中存活敵人後會追蹤該目標；追蹤仍有效時，該目標若由毒素傷害擊殺，且死亡時符合近距離條件，也可觸發延長。這個分支不代表所有毒素擊殺都能延長狀態。",
+          "notes": "狀態期間視為閃避遠程攻擊、免疫壓制，衝刺不消耗耐力且衝刺速度提高 20%。期間裝填不消耗備用彈藥；結束時會先清除彈匣中的免費彈藥，再依實際備用彈藥補回結束前的彈匣發數，因此無法把免費彈匣完整帶到狀態外。基礎冷卻為 45 秒，自然回充在狀態結束後才開始，延長狀態也會延後自然回充。"
+        },
+        "source": {
+          "text": {
+            "keys": {
+              "name": "loc_talent_broker_ability_focus_improved"
+            }
+          }
+        }
+      },
+      {
+        "id": "darktide:skill:broker:broker_aura_gunslinger_improved",
+        "key": "broker_aura_gunslinger_improved",
+        "name": {
+          "en": "Gunslinger Improved",
+          "origin": "official",
+          "zh": "精進神射手"
+        },
+        "official": {
+          "en": "When an Ammo pickup is collected by you or allies in Coherency, you each replenish Ammo equal to {ammo:%s} of that pickup.\n\nThis is an augmented version of {talent:%s}.",
+          "zh": "當你或盟友在協同中拾取彈藥時，每人都可補充該彈藥數量的{ammo:%s}。\n\n此為{talent:%s}的強化版本。"
+        },
+        "values": {
+          "archetype": "broker",
+          "icon": "content/ui/textures/icons/talents/broker/broker_talent_aura_gunslinger",
+          "maxPoints": 1,
+          "mechanics": {
+            "buff.broker_aura_gunslinger_improved.always_show_in_hud": {
+              "value": true
+            },
+            "buff.broker_aura_gunslinger_improved.ammo_share": {
+              "value": 0.1
+            },
+            "buff.broker_aura_gunslinger_improved.buff_category": {
+              "value": "aura"
+            },
+            "buff.broker_aura_gunslinger_improved.class_name": {
+              "value": "proc_buff"
+            },
+            "buff.broker_aura_gunslinger_improved.coherency_id": {
+              "value": "broker_gunslinger_coherency_aura"
+            },
+            "buff.broker_aura_gunslinger_improved.coherency_priority": {
+              "value": 1
+            },
+            "buff.broker_aura_gunslinger_improved.hud_icon": {
+              "value": "content/ui/textures/icons/buffs/hud/broker/broker_gunslinger_improved"
+            },
+            "buff.broker_aura_gunslinger_improved.hud_icon_gradient_map": {
+              "value": "content/ui/textures/color_ramps/talent_aura"
+            },
+            "buff.broker_aura_gunslinger_improved.hud_priority": {
+              "value": 5
+            },
+            "buff.broker_aura_gunslinger_improved.max_stacks": {
+              "value": 1
+            },
+            "buff.broker_aura_gunslinger_improved.predicted": {
+              "value": false
+            },
+            "buff.broker_aura_gunslinger_improved.proc_events.on_ammo_pickup": {
+              "value": 1
+            },
+            "buff.broker_aura_gunslinger_improved.talent_name": {
+              "value": "broker_aura_gunslinger_improved"
+            }
+          },
+          "nodeType": "aura",
+          "params": {
+            "ammo": {
+              "unit": "percent",
+              "value": 10
+            },
+            "talent": {
+              "value": "loc_talent_broker_aura_gunslinger"
+            }
+          },
+          "parents": [
+            "darktide:skill:broker:broker_passive_ramping_backstabs",
+            "darktide:skill:broker:broker_passive_stimm_cd_on_kill"
+          ],
+          "tree": "broker_tree"
+        },
+        "errata": [],
+        "explanation": {
+          "calculation": "分享比例為 10%。一般小型與大型彈藥補給的分享量，依「受益者的備用彈藥上限 × 該補給原有的回復比例 × 10%」計算，最後無條件進位。各人依自己的武器容量換算，並非把拾取者實際拿到的發數平均分配。一般部署彈藥箱則依「受益者的備用彈藥上限＋彈匣容量」× 10% 計算，再無條件進位。",
+          "conditions": "你或協同中的盟友拾取彈藥時觸發，對協同內各角色分別計算分享量。",
+          "effect": "當你或盟友在協同中拾取彈藥時，每人都可補充該彈藥數量的10%。\n\n此為神射手的強化版本。",
+          "effectOrigin": "official",
+          "extra": "",
+          "notes": "補充量受各人當下的彈藥缺額限制。相同光環不會因多名玩家而重複疊加，強化版會取代基本版的分享比例。分享得到的彈藥不會再次觸發拾取事件，因此不會連鎖分享。"
+        },
+        "source": {
+          "text": {
+            "keys": {
+              "name": "loc_talent_broker_aura_gunslinger_improved"
+            }
+          }
+        }
+      },
+      {
+        "id": "darktide:skill:veteran:veteran_increased_melee_crit_chance_and_melee_finesse",
+        "key": "veteran_increased_melee_crit_chance_and_melee_finesse",
+        "name": {
+          "en": "Desperado",
+          "origin": "official",
+          "zh": "亡命之徒"
+        },
+        "official": {
+          "en": "{crit_chance%s} Melee Critical Hit Chance & {finesse%s} Melee Finesse Bonus.",
+          "zh": "增加{crit_chance%s}近戰暴擊幾率和{finesse%s}近戰靈巧加成。"
+        },
+        "values": {
+          "archetype": "veteran",
+          "icon": "content/ui/textures/icons/talents/veteran/veteran_increased_melee_crit_chance_and_melee_finesse",
+          "maxPoints": 1,
+          "mechanics": {
+            "buff.veteran_increased_melee_crit_chance_and_melee_finesse.class_name": {
+              "value": "buff"
+            },
+            "buff.veteran_increased_melee_crit_chance_and_melee_finesse.predicted": {
+              "value": false
+            },
+            "buff.veteran_increased_melee_crit_chance_and_melee_finesse.stat_buffs.melee_critical_strike_chance": {
+              "value": 0.1
+            },
+            "buff.veteran_increased_melee_crit_chance_and_melee_finesse.stat_buffs.melee_finesse_modifier_bonus": {
+              "value": 0.25
+            },
+            "finesse.veteran_increased_melee_crit_chance_and_melee_finesse.critical_weakspot_single_bonus": {
+              "value": true
+            },
+            "finesse.veteran_increased_melee_crit_chance_and_melee_finesse.scope": {
+              "value": "finesse_bonus"
+            },
+            "finesse.veteran_increased_melee_crit_chance_and_melee_finesse.stat_buffs.melee_finesse_modifier_bonus.raw": {
+              "value": 0.25
+            },
+            "stat_rule.veteran_increased_melee_crit_chance_and_melee_finesse.stat_buffs.melee_critical_strike_chance.aggregation": {
+              "value": "value"
+            },
+            "stat_rule.veteran_increased_melee_crit_chance_and_melee_finesse.stat_buffs.melee_critical_strike_chance.raw": {
+              "value": 0.1
+            },
+            "stat_rule.veteran_increased_melee_crit_chance_and_melee_finesse.stat_buffs.melee_finesse_modifier_bonus.aggregation": {
+              "value": "additive_multiplier"
+            },
+            "stat_rule.veteran_increased_melee_crit_chance_and_melee_finesse.stat_buffs.melee_finesse_modifier_bonus.consumer_stage": {
+              "value": "finesse_bonus"
+            },
+            "stat_rule.veteran_increased_melee_crit_chance_and_melee_finesse.stat_buffs.melee_finesse_modifier_bonus.raw": {
+              "value": 0.25
+            }
+          },
+          "nodeType": "default",
+          "params": {
+            "crit_chance": {
+              "unit": "percent",
+              "value": 10
+            },
+            "finesse": {
+              "unit": "percent",
+              "value": 25
+            }
+          },
+          "parents": [
+            "darktide:skill:veteran:veteran_aura_elite_kills_restore_grenade",
+            "darktide:skill:veteran:veteran_dodging_grants_crit",
+            "darktide:skill:veteran:veteran_movement_speed_towards_downed"
+          ],
+          "tree": "veteran_tree"
+        },
+        "errata": [],
+        "explanation": {
+          "calculation": "近戰暴擊幾率提高 10%。近戰靈巧額外傷害的倍率增加 25% 的基準值，只加強額外部分，基礎傷害照常結算。",
+          "conditions": "使用近戰攻擊時獲得暴擊幾率加成。近戰攻擊暴擊或命中弱點時，才套用靈巧傷害加成。",
+          "effect": "近戰暴擊幾率提高 10%，近戰靈巧加成提高 25%。",
+          "effectOrigin": "unofficial-translation",
+          "extra": "",
+          "notes": "同一擊既暴擊又命中弱點時，這項 25% 靈巧加成只套用一次。整次命中的實際增幅取決於武器、攻擊和目標，因為各情況的靈巧額外傷害不同。"
+        },
+        "source": {
+          "text": {
+            "keys": {
+              "name": "loc_talent_veteran_increased_melee_crit_chance_and_melee_finesse"
+            }
+          }
+        }
+      },
+      {
+        "id": "darktide:skill:adamant:adamant_close_kills_restore_toughness",
+        "key": "adamant_close_kills_restore_toughness",
+        "name": {
+          "en": "Up Close",
+          "origin": "official",
+          "zh": "近在眉睫"
+        },
+        "official": {
+          "en": "Replenish {toughness:%s} Toughness on Close Kill.",
+          "zh": "近距離擊殺敵人後，恢復{toughness:%s}韌性。"
+        },
+        "values": {
+          "archetype": "adamant",
+          "icon": "content/ui/textures/icons/talents/adamant/adamant_close_kills_restore_toughness",
+          "maxPoints": 1,
+          "mechanics": {
+            "buff.adamant_close_kills_restore_toughness.class_name": {
+              "value": "proc_buff"
+            },
+            "buff.adamant_close_kills_restore_toughness.max_stacks": {
+              "value": 1
+            },
+            "buff.adamant_close_kills_restore_toughness.predicted": {
+              "value": false
+            },
+            "buff.adamant_close_kills_restore_toughness.proc_events.on_kill": {
+              "value": 1
+            }
+          },
+          "nodeType": "default",
+          "params": {
+            "toughness": {
+              "unit": "percent",
+              "value": 5
+            }
+          },
+          "parents": [
+            "darktide:skill:adamant:adamant_damage_after_reloading",
+            "darktide:skill:adamant:adamant_elite_special_kills_offensive_boost",
+            "darktide:skill:adamant:adamant_elite_special_kills_replenish_toughness",
+            "darktide:skill:adamant:adamant_multiple_hits_attack_speed",
+            "darktide:skill:adamant:adamant_staggers_replenish_toughness"
+          ],
+          "tree": "adamant_tree"
+        },
+        "errata": [],
+        "explanation": {
+          "calculation": "每次符合條件的擊殺，以最大韌性的 5% 為基礎恢復量，再套用韌性恢復修正。",
+          "conditions": "近戰和遠程擊殺都能觸發。遊戲以你與擊殺命中位置之間的距離判斷是否為近距離。",
+          "effect": "近距離擊殺敵人後，恢復5%韌性。",
+          "effectOrigin": "official",
+          "extra": "",
+          "notes": "實際補回的韌性以當前缺額為限。"
+        },
+        "source": {
+          "text": {
+            "keys": {
+              "name": "loc_talent_adamant_close_kills_restore_toughness"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "nameReferences": {
+    "loc_talent_broker_ability_focus": {
+      "en": "Desperado",
+      "zh": "亡命之徒"
+    },
+    "loc_talent_broker_aura_gunslinger": {
+      "en": "Gunslinger",
+      "zh": "神射手"
+    }
+  }
+}
