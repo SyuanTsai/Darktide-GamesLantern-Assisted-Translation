@@ -78,16 +78,33 @@ test('UnitT72_整組容量邊界', async () => {
 // Scenario: structurally self-consistent manifests violate one representation rule each. Purpose: reject before any payload request.
 test('UnitT73_manifest欄位與表示法邊界', async () => {
   const data = fixture();
-  for (const kind of ['extra','part-size','single-over','shards-at']) {
-    const size = kind === 'single-over' || kind === 'part-size' ? PART+1 : kind === 'shards-at' ? PART : 4096;
+  // The shard size comes from the first shard (SYP-945): two shards of 10 MiB and 10 MiB + 1 declare the
+  // wrong count, a first shard over 20 MiB is too large, and one shard holding everything is not sharded.
+  for (const kind of ['extra','part-size','single-over','shard-over','shards-one']) {
+    const size = kind === 'single-over' || kind === 'part-size' ? PART+1 : kind === 'shard-over' ? PART+2 : kind === 'shards-one' ? PART : 4096;
     const s = setup({weapons:size});
-    const split = kind === 'part-size' ? 10*MiB : kind === 'shards-at' ? PART-1 : 0;
+    const split = kind === 'part-size' ? 10*MiB : kind === 'shard-over' ? PART+1 : 0;
     const m = manifest(data,'weapons',s.files.weapons,split);
     if (kind === 'extra') m.parts[0].extra = true;
+    if (kind === 'shards-one') { m.representation = 'raw-byte-shards'; m.parts[0].path = 'weapons.part-0001.bin'; }
     const routes = routesFor(s); routes['weapons.manifest.json'] = {body:JSON.stringify(m)}; for (const p of m.parts) routes[p.path] = {body:s.files.weapons.subarray(p.offset,p.offset+p.sizeBytes), binary:m.representation !== 'single'}; const t = fake(routes);
-    await assert.rejects(download(s,t), {message: kind === 'extra' || kind === 'part-size' ? 'weapons manifest part is invalid' : 'weapons manifest is invalid'});
+    await assert.rejects(download(s,t), {message: kind === 'extra' ? 'weapons manifest part is invalid' : 'weapons manifest is invalid'});
     assert.deepEqual(t.calls.filter(name => !name.startsWith('/')),['weapons.manifest.json']);
   }
   for (const size of [PART,PART+1]) { const s = setup({weapons:size}), t = fake(routesFor(s)); await download(s,t); }
 });
 
+// Scenario: a 32 MiB category arrives as 64 shards of 512 KiB, the layout Web publishes since SYP-945.
+// Purpose: the per-category limit holds for small shards and the part count stays within the reader bound.
+test('UnitT79_SYP945_32MiB_category_in_512KiB_shards', async () => {
+  const s = setup({ blessings: FILE }), routes = routesFor(s), bytes = s.files.blessings, partBytes = 512 * 1024;
+  const parts = Array.from({ length: FILE / partBytes }, (_, i) => {
+    const body = bytes.subarray(i * partBytes, (i + 1) * partBytes), path = 'blessings.part-' + String(i + 1).padStart(4, '0') + '.bin';
+    routes[path] = { body, binary: true };
+    return { index: i + 1, path, offset: i * partBytes, sizeBytes: body.length, sha256: hash(body) };
+  });
+  routes['blessings.manifest.json'] = { body: JSON.stringify({ ...manifest(s.data, 'blessings', bytes), representation: 'raw-byte-shards', parts }) };
+  const t = fake(routes), result = await download(s, t);
+  assert.equal(result.files.blessings.length, FILE);
+  assert.equal(t.calls.filter(name => /^blessings\.part-/.test(name)).length, 64);
+});

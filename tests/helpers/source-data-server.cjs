@@ -30,7 +30,17 @@ function weaponDomains(data, { weaponLayout, editWeaponIndex, editWeaponShard })
   return payloads;
 }
 
-function skillTransport(data = fixture(), { editIndex, editShard, editManifest, editVersion, serializeShard = encode, weaponLayout, editWeaponIndex, editWeaponShard } = {}) {
+// Mirrors the Web byte-part rule: a file larger than partBytes is published as
+// <path without .json>.part-NNNN.bin raw-byte parts and its row gains partBytes.
+function splitRoutes(path, body, partBytes) {
+  const bytes = Buffer.from(body);
+  if (!partBytes || bytes.length <= partBytes) return [[path, body]];
+  const base = path.slice(0, -'.json'.length);
+  return Array.from({ length: Math.ceil(bytes.length / partBytes) }, (_, i) =>
+    [base + '.part-' + String(i + 1).padStart(4, '0') + '.bin', bytes.subarray(i * partBytes, (i + 1) * partBytes)]);
+}
+
+function skillTransport(data = fixture(), { editIndex, editShard, editManifest, editVersion, serializeShard = encode, weaponLayout, editWeaponIndex, editWeaponShard, partBytes } = {}) {
   const { items, ...fields } = data.skills;
   const { gameVersion, schemaVersion } = fields;
   const indexPath = 'domains/skills-index.json';
@@ -50,7 +60,8 @@ function skillTransport(data = fixture(), { editIndex, editShard, editManifest, 
   const files = Object.entries(payloads).reverse().map(([path, body]) => ({
     kind: path === indexPath ? 'skills-index' : path.startsWith('domains/skills/') ? 'skill'
       : path === 'domains/weapons-index.json' ? 'weapons-index' : 'weapon-family',
-    path, sizeBytes: Buffer.byteLength(body), sha256: hash(body), dependencies: []
+    path, sizeBytes: Buffer.byteLength(body), sha256: hash(body), dependencies: [],
+    ...(partBytes && Buffer.byteLength(body) > partBytes ? { partBytes } : {})
   }));
   const manifest = { schemaVersion: '3.1.0', gameVersion, source: {}, files };
   editManifest?.(manifest);
@@ -62,7 +73,8 @@ function skillTransport(data = fixture(), { editIndex, editShard, editManifest, 
     game_version: gameVersion, data_revision: manifest.dataRevision, manifest_path: manifestPath, manifest_sha256: hash(manifestBody)
   }] };
   editVersion?.(version);
-  const routes = Object.fromEntries(Object.entries(payloads).map(([path, body]) => [base + path, { body }]));
+  const routes = Object.fromEntries(Object.entries(payloads).flatMap(([path, body]) =>
+    splitRoutes(path, body, partBytes).map(([name, bytes]) => [base + name, { body: bytes }])));
   routes[manifestPath] = { body: manifestBody };
   routes['/version.json'] = { body: encode(version) };
   return { routes, manifestPath, shardPaths: skillShards.map(path => base + path) };
@@ -98,10 +110,12 @@ function raw(data = fixture()) {
   const encode = x => new TextEncoder().encode(JSON.stringify(x));
   return { currentBytes: encode(data.current), files: Object.fromEntries(['skills', 'weapons', 'blessings', 'terms'].map(k => [k, encode(data[k])])) };
 }
-function transport(data = fixture(), category = 'weapons', sharded = false) {
+// sharded uses partBytes-sized raw-byte shards (default: the earlier 20 MiB format). The JSON is
+// padded with trailing spaces to totalBytes, or to one byte more than one shard.
+function transport(data = fixture(), category = 'weapons', sharded = false, { partBytes = 20 * 1024 * 1024, totalBytes } = {}) {
   let bytes = Buffer.from(JSON.stringify(data[category]));
-  if (sharded) bytes = Buffer.concat([bytes, Buffer.alloc(20 * 1024 * 1024 + 1 - bytes.length, 32)]);
-  const chunks = sharded ? [bytes.subarray(0, 20 * 1024 * 1024), bytes.subarray(20 * 1024 * 1024)] : [bytes];
+  if (sharded) bytes = Buffer.concat([bytes, Buffer.alloc((totalBytes ?? partBytes + 1) - bytes.length, 32)]);
+  const chunks = sharded ? Array.from({ length: Math.ceil(bytes.length / partBytes) }, (_, i) => bytes.subarray(i * partBytes, (i + 1) * partBytes)) : [bytes];
   let offset = 0; const routes = {};
   const parts = chunks.map((chunk, i) => {
     const path = sharded ? category + '.part-' + String(i + 1).padStart(4, '0') + '.bin' : category + '.json';

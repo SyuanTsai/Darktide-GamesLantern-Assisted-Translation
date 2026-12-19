@@ -206,7 +206,7 @@
     }
     function validateTerms(terms, manifest) {
       if (!terms || terms.category !== 'terms' || terms.gameVersion !== manifest.gameVersion || !Array.isArray(terms.items)
-        || !['1.0.0', '1.1.0', '1.2.0'].includes(terms.schemaVersion)
+        || !['1.0.0', '1.1.0', '1.2.0', '1.3.0'].includes(terms.schemaVersion)
         || typeof terms.sourceCommit !== 'string' || !/^[a-fA-F0-9]{40}$/.test(terms.sourceCommit)
         || typeof terms.textBatch !== 'string' || !terms.textBatch || !manifest.source
         || terms.schemaVersion !== manifest.source.dataSchemaVersion || terms.textBatch !== manifest.source.textBatch) fail('terms identity is invalid', 'IDENTITY_MISMATCH');
@@ -216,7 +216,7 @@
         || !manifest.source || identity.schemaVersion !== manifest.source.dataSchemaVersion
         || identity.textBatch !== manifest.source.textBatch
         || typeof identity.sourceCommit !== 'string' || !/^[a-fA-F0-9]{40}$/.test(identity.sourceCommit)
-        || !['1.0.0', '1.1.0', '1.2.0'].includes(identity.schemaVersion)
+        || !['1.0.0', '1.1.0', '1.2.0', '1.3.0'].includes(identity.schemaVersion)
         || typeof identity.textBatch !== 'string' || !identity.textBatch) fail('stored terms identity is invalid', 'IDENTITY_MISMATCH');
       return identity;
     }

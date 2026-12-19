@@ -9,7 +9,7 @@ function validate(x) { const {current,...documents}=x; return contract.validateS
 const loc={path:'x.lua',line:1}, ref='x.lua#foo.bar', hash='a'.repeat(64);
 const err=()=>({locale:'zh',official:'舊',corrected:'新',valueRefs:['/params/x'],sources:[loc]});
 function pair(name, setup, changes) { test(name,()=>{ let x=data(); setup(x); assert.doesNotThrow(()=>validate(x)); for(const [label,mutate] of changes) {x=data(); setup(x); mutate(x); assert.throws(()=>validate(x),{code:'SOURCE_DATA_INVALID'},label);} }); }
-pair('C0 版本白名單',()=>{},[['未支援版本',x=>{for(const d of Object.values(x))d.schemaVersion='1.3.0';}]]);
+pair('C0 版本白名單',()=>{},[['未支援版本',x=>{for(const d of Object.values(x))d.schemaVersion='1.4.0';}]]);
 pair('C1 mechanics 版本與分類',x=>{x.skills.items[0].values.mechanics={'buff.x':{value:1}}},[
  ...['1.0.0','1.1.0'].map(v=>[v,x=>{const y=data(v);y.skills.items[0].values.mechanics={'buff.x':{value:1}};Object.assign(x,y)}]),
  ...['weapons','terms'].map(c=>[c,x=>{delete x.skills.items[0].values.mechanics;x[c].items[0].values.mechanics={'buff.x':{value:1}}}])]);
