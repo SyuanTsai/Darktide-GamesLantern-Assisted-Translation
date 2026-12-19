@@ -147,9 +147,11 @@
     const anchoredErrata = [], errata = [];
     for (const e of item.errata.filter(row => row.locale === 'zh')) {
       const location = locateErratum(item, e);
+      // A text erratum replaces wording, so it shows the corrected text instead of an official → corrected swap.
+      const fallback = e.kind === 'text' ? e.corrected : e.official + ' → ' + e.corrected;
       if (location && !(resolveDescription && hasTemplate && location.field === 'official') && location.locale === 'zh' && (location.field === 'name' ? translatedName : translatedDescription)
-        && !anchoredErrata.some(a => a.field === location.field && a.start < location.end && location.start < a.end)) anchoredErrata.push({ ...location, corrected: e.corrected, fallback: e.official + ' → ' + e.corrected });
-      else errata.push(e.official + ' → ' + e.corrected);
+        && !anchoredErrata.some(a => a.field === location.field && a.start < location.end && location.start < a.end)) anchoredErrata.push({ ...location, corrected: e.corrected, fallback });
+      else errata.push(fallback);
     }
     return {
       id: item.id,

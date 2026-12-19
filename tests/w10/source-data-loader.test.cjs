@@ -21,7 +21,7 @@ function fakeSkillDownload(data, routes, onShard = async () => {}, cryptoApi = w
     const legacy = /^\/source-data\/[^/]+\/(weapons|blessings|terms)\.json$/.exec(pathname);
     const route = routes[pathname] ?? (legacy && { body: JSON.stringify(data[legacy[1]]) });
     const response = new Response(route?.body, { status: route?.status ?? (route ? 200 : 404),
-      headers: { 'content-type': 'application/json; charset=utf-8' } });
+      headers: { 'content-type': pathname.endsWith('.bin') ? 'application/octet-stream' : 'application/json; charset=utf-8' } });
     return { status: response.status, ok: response.ok, redirected: false, url, headers: response.headers, body: response.body };
   };
   return { calls, snapshot: loader.downloadSnapshot({ ...raw(data), fetchImpl, cryptoApi }) };
@@ -582,7 +582,7 @@ function syp805Fetch(routes) {
     const path = new URL(url).pathname;
     calls.push({ path, init });
     const route = routes[path];
-    const response = new Response(route?.body, { status: route?.status ?? (route ? 200 : 404), headers: { 'content-type': 'application/json' } });
+    const response = new Response(route?.body, { status: route?.status ?? (route ? 200 : 404), headers: { 'content-type': path.endsWith('.bin') ? 'application/octet-stream' : 'application/json' } });
     return { status: response.status, ok: response.ok, redirected: false, url, headers: response.headers, body: response.body };
   } };
 }
@@ -828,4 +828,117 @@ test('UnitT14_SYP805_cancels_oversized_file_stream', async () => {
     }) } });
   await assert.rejects(loader.fetchReleaseFile({ release, path: 'domains/skills-index.json', fetchImpl, cryptoApi: webcrypto }), /exceeds the 1 byte limit/);
   assert.equal(reads, 1); assert.equal(cancelled, true);
+});
+
+const KIB = 1024;
+const MIB = 1024 * KIB;
+// Scenario: Web publishes one raw-mirror category in 512 KiB shards and another in the earlier 20 MiB shards.
+// Purpose: SYP945 derives part size and count from each manifest and keeps the earlier format readable.
+test('UnitT94_SYP945_reads_512KiB_and_20MiB_raw_mirror_shards', async () => {
+  const { transport } = require('../helpers/source-data-server.cjs'); const data = fixture(); const partBytes = 512 * KIB;
+  const blessings = transport(data, 'blessings', true, { partBytes, totalBytes: 2 * partBytes + 123 });
+  const weapons = transport(data, 'weapons', true);
+  assert.deepEqual(blessings.manifest.parts.map(x => x.sizeBytes), [partBytes, partBytes, 123]);
+  const server = await localSource(data, { routes: { ...blessings.routes, ...weapons.routes } });
+  try {
+    const result = await loader.downloadSnapshot({ ...server, ...raw(data), cryptoApi: webcrypto });
+    assert.deepEqual(Buffer.from(result.files.blessings), blessings.bytes);
+    assert.deepEqual(Buffer.from(result.files.weapons), weapons.bytes);
+    assert.equal(server.requests.filter(x => /blessings\.part-/.test(x.url)).length, 3);
+    assert.equal(server.requests.filter(x => /weapons\.part-/.test(x.url)).length, 2);
+    assert.ok(!server.requests.some(x => /\/(blessings|weapons)\.json$/.test(x.url)));
+  } finally { await server.close(); }
+});
+
+// Scenario: A raw-mirror manifest declares shards that disagree with the size of its first shard or exceed the bounds.
+// Purpose: SYP945 rejects the layout before requesting any shard.
+test('UnitT95_SYP945_rejects_inconsistent_raw_mirror_part_layout', async () => {
+  const { transport } = require('../helpers/source-data-server.cjs'); const data = fixture(); const partBytes = 512 * KIB;
+  const layout = sizes => sizes.map((sizeBytes, i) => ({ index: i + 1, path: 'blessings.part-' + String(i + 1).padStart(4, '0') + '.bin',
+    offset: sizes.slice(0, i).reduce((a, b) => a + b, 0), sizeBytes, sha256: 'a'.repeat(64) }));
+  for (const [label, sizes] of [
+    ['short middle shard', [partBytes, partBytes - 1, partBytes]],
+    ['long final shard', [partBytes, partBytes + 1]],
+    ['empty final shard', [partBytes, 0]],
+    ['one shard', [partBytes]],
+    ['shard over 20 MiB', [20 * MIB + 1, 1]],
+    ['too many shards', Array(513).fill(KIB)]
+  ]) {
+    const t = transport(data, 'blessings', true, { partBytes, totalBytes: 2 * partBytes + 1 });
+    t.manifest.parts = layout(sizes); t.manifest.totalBytes = sizes.reduce((a, b) => a + b, 0);
+    t.routes['blessings.manifest.json'].body = JSON.stringify(t.manifest);
+    const server = await localSource(data, { routes: t.routes });
+    try {
+      await assert.rejects(loader.downloadSnapshot({ ...server, ...raw(data), cryptoApi: webcrypto }), /blessings manifest/, label);
+      assert.ok(!server.requests.some(x => /blessings\.(part-|json)/.test(x.url)), label);
+    } finally { await server.close(); }
+  }
+});
+
+// Scenario: Web publishes /data/ rows larger than partBytes as raw-byte parts.
+// Purpose: SYP945 joins the parts, verifies the logical row and produces the same snapshot as whole files.
+test('UnitT96_SYP945_snapshot_joins_data_partBytes_rows', async () => {
+  const data = withSkills(3);
+  const plain = await fakeSkillDownload(data, skillTransport(data).routes).snapshot;
+  const parted = skillTransport(data, { partBytes: KIB });
+  const manifest = JSON.parse(parted.routes[parted.manifestPath].body);
+  assert.ok(manifest.files.some(x => x.path === 'domains/skills-index.json' && x.partBytes === KIB));
+  const { calls, snapshot } = fakeSkillDownload(data, parted.routes);
+  const result = await snapshot;
+  assert.deepEqual(Buffer.from(result.files.skills), Buffer.from(plain.files.skills));
+  assert.equal(result.digest, plain.digest);
+  assert.ok(calls.some(path => path.endsWith('/domains/skills-index.part-0002.bin')));
+  assert.ok(!calls.some(path => path.endsWith('/domains/skills-index.json')));
+  const base = parted.manifestPath.replace('manifest.json', 'domains/skills-index');
+  for (const fault of ['hash', '404']) {
+    const routes = { ...parted.routes };
+    if (fault === 'hash') { const body = Buffer.from(routes[base + '.part-0002.bin'].body); body[0] ^= 1; routes[base + '.part-0002.bin'] = { body }; }
+    else delete routes[base + '.part-0002.bin'];
+    await assert.rejects(fakeSkillDownload(data, routes).snapshot, fault === 'hash' ? /SHA-256 mismatch/ : /HTTP status is not 200/);
+  }
+});
+
+// Scenario: A verified release declares a partBytes row and one of its parts is damaged or missing.
+// Purpose: SYP945 returns the joined logical bytes and keeps the per-file error codes.
+test('UnitT97_SYP945_release_file_joins_parts_and_keeps_error_codes', async () => {
+  const path = 'domains/skills-index.json';
+  for (const fault of [null, 'hash', 'short', 'long', '404']) {
+    const web = syp805Web({ partBytes: KIB }); const transport = syp805Fetch(web.routes);
+    const release = await loader.fetchRelease({ ...transport, cryptoApi: webcrypto });
+    const row = release.manifest.files.find(x => x.path === path);
+    assert.equal(row.partBytes, KIB);
+    const base = web.manifestPath.replace('manifest.json', 'domains/skills-index');
+    const second = web.routes[base + '.part-0002.bin'];
+    if (fault === 'hash') { second.body = Buffer.from(second.body); second.body[0] ^= 1; }
+    if (fault === 'short') second.body = second.body.subarray(1);
+    if (fault === 'long') second.body = Buffer.concat([second.body, Buffer.from('x')]);
+    if (fault === '404') delete web.routes[base + '.part-0002.bin'];
+    const request = loader.fetchReleaseFile({ release, path, ...transport, cryptoApi: webcrypto });
+    if (fault) {
+      await assert.rejects(request, { code: { hash: 'RELEASE_FILE_HASH_MISMATCH', short: 'RELEASE_FILE_SIZE_MISMATCH',
+        long: 'RELEASE_FILE_SIZE_MISMATCH', '404': 'RELEASE_FILE_NOT_FOUND' }[fault] }, fault);
+      continue;
+    }
+    const result = await request;
+    assert.equal(result.bytes.length, row.sizeBytes);
+    assert.equal(result.document.category, 'skills-index');
+    const parts = transport.calls.map(c => c.path).filter(p => p.startsWith(base));
+    assert.deepEqual(parts.sort(), Array.from({ length: Math.ceil(row.sizeBytes / KIB) }, (_, i) => base + '.part-' + String(i + 1).padStart(4, '0') + '.bin'));
+    assert.deepEqual(await loader.verifyReleaseFile({ release, path, bytes: result.bytes, cryptoApi: webcrypto }), result);
+  }
+});
+
+// Scenario: A validly hashed manifest declares a malformed partBytes value.
+// Purpose: SYP945 rejects the release before requesting any file.
+test('UnitT98_SYP945_rejects_invalid_partBytes_rows', async () => {
+  for (const [label, edit] of [
+    ['zero', r => { r.partBytes = 0; }], ['equal to size', r => { r.partBytes = r.sizeBytes; }],
+    ['fraction', r => { r.partBytes = 1.5; }], ['string', r => { r.partBytes = '1024'; }],
+    ['too many parts', r => { r.partBytes = 1; }], ['over 20 MiB', r => { r.partBytes = 20 * MIB + 1; r.sizeBytes = 20 * MIB + 2; }]
+  ]) {
+    const web = syp805Web({ editManifest(m) { edit(m.files.find(x => x.path === 'domains/skills-index.json')); } });
+    const transport = syp805Fetch(web.routes);
+    await assert.rejects(loader.fetchRelease({ ...transport, cryptoApi: webcrypto }), /partBytes|size/, label);
+    assert.equal(transport.calls.length, 2, label);
+  }
 });

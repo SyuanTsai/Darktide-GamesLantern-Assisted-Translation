@@ -184,8 +184,35 @@
     return readBounded(response, label, maxBytes, downloaded, signal, options.sizeCode);
   }
 
-  const PART_BYTES = 20 * 1024 * 1024;
-  const MAX_PARTS = Math.ceil(LIMITS.fileBytes / PART_BYTES);
+  // Transport parts. The part size is read from each manifest instead of being fixed: the Web
+  // currently publishes 512 KiB parts, and the earlier 20 MiB shards remain readable.
+  const MAX_PART_BYTES = 20 * 1024 * 1024;
+  // Bounds the request count per logical file: 32 MiB in 512 KiB parts is 64 requests.
+  const MAX_PARTS = 512;
+  const partSuffix = index => '.part-' + String(index).padStart(4, '0') + '.bin';
+
+  // Fetches every part with bounded concurrency and returns the parts joined in order.
+  // Callers verify the joined bytes against the logical size and SHA-256.
+  async function fetchParts(fetchImpl, parts, totalBytes, label, downloaded, signal, options = {}) {
+    const result = new Uint8Array(totalBytes);
+    let next = 0;
+    let missing = false;
+    async function worker() {
+      while (next < parts.length && !missing) {
+        const part = parts[next++];
+        const { cryptoApi, ...fetchOptions } = options;
+        const bytes = await fetchJsonBytes(fetchImpl, part.url, label + ' part ' + part.index, part.sizeBytes, downloaded, signal,
+          { ...fetchOptions, binary: part.binary !== false });
+        if (bytes === null) { missing = true; return; }
+        if (bytes.length !== part.sizeBytes) fail(label + ' part ' + part.index + ' size mismatch', options.sizeCode);
+        if (part.sha256 && await sha256(bytes, cryptoApi) !== part.sha256) fail(label + ' part size or SHA-256 mismatch');
+        result.set(bytes, part.offset);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(SHARD_CONCURRENCY, parts.length) }, worker));
+    return missing ? null : result;
+  }
+
   function validateManifest(m, version, category) {
     const keys = (value, expected) => isObject(value)
       && Object.keys(value).sort().join(',') === expected.split(',').sort().join(',');
@@ -194,18 +221,21 @@
       || m.transportSchemaVersion !== '1.0.0' || m.gameVersion !== version || m.category !== category
       || !['single', 'raw-byte-shards'].includes(m.representation) || !integer(m.totalBytes)
       || m.totalBytes > LIMITS.fileBytes || !isSha256(m.totalSha256) || !Array.isArray(m.parts)
-      || m.parts.length < 1 || m.parts.length > MAX_PARTS
-      || (m.representation === 'single' && (m.parts.length !== 1 || m.totalBytes > PART_BYTES))
-      || (m.representation === 'raw-byte-shards' && m.totalBytes <= PART_BYTES)) fail(category + ' manifest is invalid');
+      || m.parts.length < 1 || m.parts.length > MAX_PARTS) fail(category + ' manifest is invalid');
+    const sharded = m.representation === 'raw-byte-shards';
+    // Every non-final shard has the size of the first one; the final shard holds the remainder.
+    const partBytes = isObject(m.parts[0]) ? m.parts[0].sizeBytes : undefined;
+    if (!sharded && (m.parts.length !== 1 || m.totalBytes > MAX_PART_BYTES)) fail(category + ' manifest is invalid');
+    if (sharded && (!Number.isSafeInteger(partBytes) || partBytes < 1 || partBytes > MAX_PART_BYTES
+      || m.totalBytes <= partBytes || m.parts.length !== Math.ceil(m.totalBytes / partBytes))) fail(category + ' manifest is invalid');
     let offset = 0;
     for (let i = 0; i < m.parts.length; i++) {
       const part = m.parts[i];
-      const expectedPath = m.representation === 'single' ? category + '.json'
-        : category + '.part-' + String(i + 1).padStart(4, '0') + '.bin';
+      const expectedPath = sharded ? category + partSuffix(i + 1) : category + '.json';
       if (!keys(part, 'index,path,offset,sizeBytes,sha256') || part.index !== i + 1
         || part.path !== expectedPath || part.offset !== offset || !integer(part.sizeBytes) || !isSha256(part.sha256)
-        || (m.representation === 'raw-byte-shards' && (part.sizeBytes === 0 || part.sizeBytes > PART_BYTES
-          || (i < m.parts.length - 1 && part.sizeBytes !== PART_BYTES)))) fail(category + ' manifest part is invalid');
+        || (sharded && (part.sizeBytes === 0 || part.sizeBytes > partBytes
+          || (i < m.parts.length - 1 && part.sizeBytes !== partBytes)))) fail(category + ' manifest part is invalid');
       offset += part.sizeBytes;
     }
     if (offset !== m.totalBytes) fail(category + ' manifest total size is invalid');
@@ -217,15 +247,33 @@
     if (manifestBytes === null) return fetchJsonBytes(fetchImpl, fixedUrl(base + '.json'), category, LIMITS.fileBytes, downloaded, signal);
     const m = validateManifest(decodeJson(manifestBytes, category + ' manifest'), current.gameVersion, category);
     checkDownloadSize(downloaded, m.totalBytes);
-    const result = new Uint8Array(m.totalBytes);
-    for (const part of m.parts) {
-      const suffix = m.representation === 'single' ? '.json' : '.part-' + String(part.index).padStart(4, '0') + '.bin';
-      const bytes = await fetchJsonBytes(fetchImpl, fixedUrl(base + suffix), category + ' part', part.sizeBytes, downloaded, signal, { binary: m.representation !== 'single' });
-      if (bytes.length !== part.sizeBytes || await sha256(bytes, cryptoApi) !== part.sha256) fail(category + ' part size or SHA-256 mismatch');
-      result.set(bytes, part.offset);
-    }
+    const sharded = m.representation === 'raw-byte-shards';
+    const parts = m.parts.map(part => ({ ...part, binary: sharded,
+      url: fixedUrl(base + (sharded ? partSuffix(part.index) : '.json')) }));
+    const result = await fetchParts(fetchImpl, parts, m.totalBytes, category, downloaded, signal, { cryptoApi });
     if (await sha256(result, cryptoApi) !== m.totalSha256) fail(category + ' total SHA-256 mismatch');
     return result;
+  }
+
+  // A /data/ manifest row with partBytes is published as <path without .json>.part-NNNN.bin
+  // raw-byte parts. The row's sizeBytes and sha256 still describe the joined logical file.
+  function releaseRowParts(row, label) {
+    if (!Object.hasOwn(row, 'partBytes')) return null;
+    const { partBytes, sizeBytes, path } = row;
+    if (!Number.isSafeInteger(partBytes) || partBytes < 1 || partBytes > MAX_PART_BYTES || !Number.isSafeInteger(sizeBytes)
+      || sizeBytes <= partBytes || Math.ceil(sizeBytes / partBytes) > MAX_PARTS
+      || typeof path !== 'string' || !path.endsWith('.json')) fail(label + ' manifest partBytes is invalid');
+    const base = path.slice(0, -'.json'.length);
+    return Array.from({ length: Math.ceil(sizeBytes / partBytes) }, (_, i) => ({
+      index: i + 1, path: base + partSuffix(i + 1), offset: i * partBytes, sizeBytes: Math.min(partBytes, sizeBytes - i * partBytes)
+    }));
+  }
+  // Returns the logical bytes of one /data/ row (joined when the row has parts), or null on 404 when allowed.
+  async function fetchReleaseRowBytes(fetchImpl, base, row, label, downloaded, signal, options = {}) {
+    const parts = releaseRowParts(row, label);
+    if (!parts) return fetchJsonBytes(fetchImpl, fixedUrl(base + row.path), label, row.sizeBytes, downloaded, signal, options);
+    return fetchParts(fetchImpl, parts.map(part => ({ ...part, url: fixedUrl(base + part.path) })), row.sizeBytes, label,
+      downloaded, signal, options);
   }
 
   function selectWebRelease(version, gameVersion) {
@@ -328,7 +376,7 @@
     async function downloadFile(row, label, maxBytes = LIMITS.fileBytes) {
       if (!Number.isSafeInteger(row.sizeBytes) || row.sizeBytes < 1 || row.sizeBytes > maxBytes
         || !isSha256(row.sha256)) fail(label + ' manifest size or SHA-256 is invalid');
-      const bytes = await fetchJsonBytes(fetchImpl, fixedUrl(base + row.path), label, row.sizeBytes, downloaded, signal);
+      const bytes = await fetchReleaseRowBytes(fetchImpl, base, row, label, downloaded, signal, { cryptoApi });
       if (bytes.length !== row.sizeBytes) fail(label + ' size mismatch');
       if (await sha256(bytes, cryptoApi) !== row.sha256) fail(label + ' SHA-256 mismatch');
       return decodeJson(bytes, label);
@@ -607,7 +655,9 @@
           || !Number.isSafeInteger(row.sizeBytes) || row.sizeBytes < 1 || row.sizeBytes > WEB_WEAPON_FILE_BYTES
           || !isSha256(row.sha256)) fail('Web manifest file path, size or SHA-256 is invalid');
         if (rows.has(row.path)) fail('Web manifest has duplicate path');
-        rows.set(row.path, { sizeBytes: row.sizeBytes, sha256: row.sha256 });
+        releaseRowParts(row, 'Web manifest file');
+        rows.set(row.path, { path: row.path, sizeBytes: row.sizeBytes, sha256: row.sha256,
+          ...(Object.hasOwn(row, 'partBytes') ? { partBytes: row.partBytes } : {}) });
       }
       for (let i = 1; i < manifest.files.length; i++) {
         if (manifest.files[i - 1].path > manifest.files[i].path) fail('Web manifest file path order is invalid');
@@ -622,7 +672,7 @@
     if (!safeDomainPath(path) || !verified.rows.has(path)) fail('release file path is invalid or undeclared');
     const row = verified.rows.get(path);
     return withDeadline(signal, async internalSignal => {
-      const bytes = await fetchJsonBytes(fetchImpl, fixedUrl('/data/' + verified.dataRevision + '/' + path), 'Web release file', row.sizeBytes, null, internalSignal, { cache: 'default', allow404: true, sizeCode: 'RELEASE_FILE_SIZE_MISMATCH' });
+      const bytes = await fetchReleaseRowBytes(fetchImpl, '/data/' + verified.dataRevision + '/', row, 'Web release file', null, internalSignal, { cache: 'default', allow404: true, sizeCode: 'RELEASE_FILE_SIZE_MISMATCH', cryptoApi });
       if (bytes === null) fail('Web release file HTTP status is not 200: 404', 'RELEASE_FILE_NOT_FOUND');
       return verifyReleaseFile({ release, path, bytes, cryptoApi });
     }, CURRENT_TIMEOUT_MS);

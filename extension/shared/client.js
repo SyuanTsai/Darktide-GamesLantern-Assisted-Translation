@@ -162,7 +162,7 @@
         if (doc.category !== kind || doc.gameVersion !== manifest.gameVersion || !Array.isArray(doc.items)) throw error('IDENTITY_MISMATCH');
       } else if (kind === 'terms') {
         if (doc.category !== 'terms' || doc.gameVersion !== manifest.gameVersion || !Array.isArray(doc.items)
-          || !['1.0.0','1.1.0','1.2.0'].includes(doc.schemaVersion)
+          || !['1.0.0','1.1.0','1.2.0','1.3.0'].includes(doc.schemaVersion)
           || doc.schemaVersion !== manifest.source.dataSchemaVersion || doc.textBatch !== manifest.source.textBatch
           || typeof doc.sourceCommit !== 'string' || !/^[a-fA-F0-9]{40}$/.test(doc.sourceCommit)
           || typeof doc.textBatch !== 'string' || !doc.textBatch) throw error('IDENTITY_MISMATCH');
