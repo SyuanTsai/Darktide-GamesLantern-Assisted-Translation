@@ -90,12 +90,12 @@ test('UnitT95_unverified_text_errata_are_labelled', () => {
   const x = data(), item = x.skills.items[0];
   item.errata = [{...text(), verification: 'unverified'}, text()];
   validate(x);
-  assert.deepEqual(view.projectItem(item, x).errata, ['新說明（未經原始碼驗證）', '新說明']);
+  assert.deepEqual(view.projectItem(item, x).errata, ['新說明（數值未經自動比對）', '新說明']);
   const y = data(), anchored = y.skills.items[0];
   anchored.official.zh = '這是舊說明';
   anchored.errata = [{...text(), verification: 'unverified', anchor: {field: 'official', locale: 'zh', text: '舊說明', occurrence: 1}}];
   validate(y);
   const model = view.projectItem(anchored, y);
-  assert.equal(model.anchoredErrata[0].corrected, '新說明（未經原始碼驗證）');
-  assert.equal(model.anchoredErrata[0].fallback, '新說明（未經原始碼驗證）');
+  assert.equal(model.anchoredErrata[0].corrected, '新說明（數值未經自動比對）');
+  assert.equal(model.anchoredErrata[0].fallback, '新說明（數值未經自動比對）');
 });

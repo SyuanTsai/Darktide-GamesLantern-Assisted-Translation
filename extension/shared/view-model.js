@@ -5,7 +5,7 @@
 })(typeof globalThis === 'object' ? globalThis : this, function () {
   'use strict';
 
-  const UNVERIFIED_LABEL = '（未經原始碼驗證）';
+  const UNVERIFIED_LABEL = '（數值未經自動比對）';
   const SECTION_ORDER = Object.freeze([
     ['effect', '效果'], ['conditions', '條件'], ['calculation', '計算'],
     ['notes', '補充'], ['extra', '額外']

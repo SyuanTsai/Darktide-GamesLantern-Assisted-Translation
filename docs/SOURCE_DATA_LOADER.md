@@ -40,7 +40,7 @@ SYP-741 發布仍使用 Web manifest `3.1.0` 和沒有 schemaVersion 或 seriesI
 
 `projectWeaponCurves(item)` 與 `projectWeaponAttackCombos(item)` 已接上 1.1.0 曲線與連段；1.0.0 回傳 null，unknown 曲線或連段顯示「無法取得」，空步驟連段及不可畫的曲線不顯示。DOM 只接受非空陣列：曲線形狀為 `[{label,inputUnit,outputUnit,knots:[{input,output}]}]`，保留「來源曲線節點：輸入 X，輸出 Y」文字；連段形狀為 `[{label,steps:[{label,kind}]}]`。null／空陣列完全隱藏區塊，不以 bars min/max 推算曲線。
 
-勘誤只顯示 `locale === 'zh'`。數值勘誤顯示「官方 → 修正」；schema 1.3.0 的文字勘誤（`kind: 'text'`）修正的是文字敘述，只顯示 `corrected` 文字；帶 `verification: 'unverified'` 的文字勘誤是未能由原始碼數值推得的社群說法，顯示時在修正文字後加上「（未經原始碼驗證）」。選填的 `anchor` 指定 official 或 name、語系、精確文字及由 1 起算的出現次序；其語系必須等於該筆勘誤的 `locale`。定位在 `item[field][locale]` 中逐字搜尋、區分大小寫且不做正規化；允許重疊計數，每次找到後從該次起點的下一個字元繼續搜尋。可定位且中文欄位有顯示時，在文字中標示並附上修正內容；定位失敗或無法覆寫時，顯示於獨立「勘誤」區塊。所有資料以 `textContent`／文字節點輸出；切回原文、patch label 改變、四欄 identity 任一變更或原生 slot 身分變更時，保留既有還原及停止機制。
+勘誤只顯示 `locale === 'zh'`。數值勘誤顯示「官方 → 修正」；schema 1.3.0 的文字勘誤（`kind: 'text'`）修正的是文字敘述，只顯示 `corrected` 文字；帶 `verification: 'unverified'` 的文字勘誤與原始碼一致，但其中數值未經自動與擷取值比對，顯示時在修正文字後加上「（數值未經自動比對）」。選填的 `anchor` 指定 official 或 name、語系、精確文字及由 1 起算的出現次序；其語系必須等於該筆勘誤的 `locale`。定位在 `item[field][locale]` 中逐字搜尋、區分大小寫且不做正規化；允許重疊計數，每次找到後從該次起點的下一個字元繼續搜尋。可定位且中文欄位有顯示時，在文字中標示並附上修正內容；定位失敗或無法覆寫時，顯示於獨立「勘誤」區塊。所有資料以 `textContent`／文字節點輸出；切回原文、patch label 改變、四欄 identity 任一變更或原生 slot 身分變更時，保留既有還原及停止機制。
 
 ## 驗證與歷史測試
 
