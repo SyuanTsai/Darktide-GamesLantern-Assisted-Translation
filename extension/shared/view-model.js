@@ -5,6 +5,7 @@
 })(typeof globalThis === 'object' ? globalThis : this, function () {
   'use strict';
 
+  const UNVERIFIED_LABEL = '（未經原始碼驗證）';
   const SECTION_ORDER = Object.freeze([
     ['effect', '效果'], ['conditions', '條件'], ['calculation', '計算'],
     ['notes', '補充'], ['extra', '額外']
@@ -148,9 +149,11 @@
     for (const e of item.errata.filter(row => row.locale === 'zh')) {
       const location = locateErratum(item, e);
       // A text erratum replaces wording, so it shows the corrected text instead of an official → corrected swap.
-      const fallback = e.kind === 'text' ? e.corrected : e.official + ' → ' + e.corrected;
+      // An unverified text erratum is a community claim not checked against source, so its wording carries a visible label.
+      const corrected = e.kind === 'text' && e.verification === 'unverified' ? e.corrected + UNVERIFIED_LABEL : e.corrected;
+      const fallback = e.kind === 'text' ? corrected : e.official + ' → ' + e.corrected;
       if (location && !(resolveDescription && hasTemplate && location.field === 'official') && location.locale === 'zh' && (location.field === 'name' ? translatedName : translatedDescription)
-        && !anchoredErrata.some(a => a.field === location.field && a.start < location.end && location.start < a.end)) anchoredErrata.push({ ...location, corrected: e.corrected, fallback });
+        && !anchoredErrata.some(a => a.field === location.field && a.start < location.end && location.start < a.end)) anchoredErrata.push({ ...location, corrected, fallback });
       else errata.push(fallback);
     }
     return {

@@ -40,7 +40,7 @@ SYP-741 發布仍使用 Web manifest `3.1.0` 和沒有 schemaVersion 或 seriesI
 
 `projectWeaponCurves(item)` 與 `projectWeaponAttackCombos(item)` 已接上 1.1.0 曲線與連段；1.0.0 回傳 null，unknown 曲線或連段顯示「無法取得」，空步驟連段及不可畫的曲線不顯示。DOM 只接受非空陣列：曲線形狀為 `[{label,inputUnit,outputUnit,knots:[{input,output}]}]`，保留「來源曲線節點：輸入 X，輸出 Y」文字；連段形狀為 `[{label,steps:[{label,kind}]}]`。null／空陣列完全隱藏區塊，不以 bars min/max 推算曲線。
 
-勘誤只顯示 `locale === 'zh'`。數值勘誤顯示「官方 → 修正」；schema 1.3.0 的文字勘誤（`kind: 'text'`）修正的是文字敘述，只顯示 `corrected` 文字。選填的 `anchor` 指定 official 或 name、語系、精確文字及由 1 起算的出現次序；其語系必須等於該筆勘誤的 `locale`。定位在 `item[field][locale]` 中逐字搜尋、區分大小寫且不做正規化；允許重疊計數，每次找到後從該次起點的下一個字元繼續搜尋。可定位且中文欄位有顯示時，在文字中標示並附上修正內容；定位失敗或無法覆寫時，顯示於獨立「勘誤」區塊。所有資料以 `textContent`／文字節點輸出；切回原文、patch label 改變、四欄 identity 任一變更或原生 slot 身分變更時，保留既有還原及停止機制。
+勘誤只顯示 `locale === 'zh'`。數值勘誤顯示「官方 → 修正」；schema 1.3.0 的文字勘誤（`kind: 'text'`）修正的是文字敘述，只顯示 `corrected` 文字；帶 `verification: 'unverified'` 的文字勘誤是未能由原始碼數值推得的社群說法，顯示時在修正文字後加上「（未經原始碼驗證）」。選填的 `anchor` 指定 official 或 name、語系、精確文字及由 1 起算的出現次序；其語系必須等於該筆勘誤的 `locale`。定位在 `item[field][locale]` 中逐字搜尋、區分大小寫且不做正規化；允許重疊計數，每次找到後從該次起點的下一個字元繼續搜尋。可定位且中文欄位有顯示時，在文字中標示並附上修正內容；定位失敗或無法覆寫時，顯示於獨立「勘誤」區塊。所有資料以 `textContent`／文字節點輸出；切回原文、patch label 改變、四欄 identity 任一變更或原生 slot 身分變更時，保留既有還原及停止機制。
 
 ## 驗證與歷史測試
 
@@ -50,6 +50,6 @@ SYP-741 發布仍使用 Web manifest `3.1.0` 和沒有 schemaVersion 或 seriesI
 
 ## Schema 版本相容性
 
-接受 1.0.0、1.1.0、1.2.0 與 1.3.0，current 與四檔版本及其餘 identity 必須一致；其他版本拒絕並保留原文。1.0.0 不允許曲線、連段及 curveId；1.1.0 起要求這些欄位並驗證參照。1.2.0 起技能與祝福可帶 citations、valueSources、codeRefs 與 mechanics。1.3.0 的四份分類檔維持 1.2.0 形狀，勘誤可帶選填 `kind`（`numeric` 或 `text`）：`text` 勘誤的 `official` 與 `corrected` 不可為空，不要求 `valueRefs`；其餘勘誤仍要求至少一個 `valueRefs`。1.3.0 另外的實體檔不在四份分類檔中，載入器不讀取；Web manifest 中其他 kind 的 row 經路徑、大小與雜湊格式檢查後接受，但不下載。不認得的欄位仍嚴格拒絕，不能保證未來 schema 相容。
+接受 1.0.0、1.1.0、1.2.0 與 1.3.0，current 與四檔版本及其餘 identity 必須一致；其他版本拒絕並保留原文。1.0.0 不允許曲線、連段及 curveId；1.1.0 起要求這些欄位並驗證參照。1.2.0 起技能與祝福可帶 citations、valueSources、codeRefs 與 mechanics。1.3.0 的四份分類檔維持 1.2.0 形狀，勘誤可帶選填 `kind`（`numeric` 或 `text`）：`text` 勘誤的 `official` 與 `corrected` 不可為空，不要求 `valueRefs`，並可帶選填 `verification`（唯一允許值 `unverified`）；數值勘誤帶 `verification` 即拒絕；其餘勘誤仍要求至少一個 `valueRefs`。1.3.0 另外的實體檔不在四份分類檔中，載入器不讀取；Web manifest 中其他 kind 的 row 經路徑、大小與雜湊格式檢查後接受，但不下載。不認得的欄位仍嚴格拒絕，不能保證未來 schema 相容。
 
 1.1.0 曲線及連段驗證依 Source-Data main `0d56c90` 的 schema 與範例：曲線包含 `stat`、`name`、`input`、`outputUnit` 和 `source`，而曲線 ID 不要求特定字串組成。每個 stat 的 curveId 與曲線一對一對應且 bar 相符。

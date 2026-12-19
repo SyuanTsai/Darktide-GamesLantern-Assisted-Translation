@@ -206,8 +206,10 @@
       // Schema 1.3.0 adds an optional kind. A text erratum corrects wording, so it needs no valueRefs.
       const text = hasErratumKind(schemaVersion) && Object.hasOwn(e, 'kind') && e.kind === 'text';
       object(e, ['locale', 'official', 'corrected', 'sources', ...(text ? [] : ['valueRefs'])],
-        ['anchor', ...(hasErratumKind(schemaVersion) ? ['kind'] : []), ...(text ? ['valueRefs'] : [])]);
+        ['anchor', ...(hasErratumKind(schemaVersion) ? ['kind'] : []), ...(text ? ['valueRefs', 'verification'] : [])]);
       if (Object.hasOwn(e, 'kind')) enumeration(e.kind, ['numeric', 'text']);
+      // Only a text erratum may be marked as an unverified community claim.
+      if (Object.hasOwn(e, 'verification')) enumeration(e.verification, ['unverified']);
       enumeration(e.locale, ['en', 'zh']); string(e.official, null, text ? 1 : 0); string(e.corrected, null, text ? 1 : 0);
       if (Object.hasOwn(e, 'valueRefs')) array(e.valueRefs, x => string(x, pointer), { min: text ? 0 : 1 });
       array(e.sources, location, { min: 1 });

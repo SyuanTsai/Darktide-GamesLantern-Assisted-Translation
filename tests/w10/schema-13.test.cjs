@@ -67,3 +67,35 @@ test('UnitT93_text_errata_show_corrected_text', () => {
   assert.equal(model.anchoredErrata[0].corrected, '新說明');
   assert.equal(model.anchoredErrata[0].fallback, '新說明');
 });
+
+// Scenario: A text erratum is marked as an unverified community claim. Purpose: Accept verification only as 'unverified' on text errata.
+test('UnitT94_schema_1_3_0_unverified_text_errata', () => {
+  const x = data();
+  x.skills.items[0].errata = [{...text(), verification: 'unverified'}];
+  x.blessings.items[0].errata = [{...text(), verification: 'unverified', anchor: {field: 'official', locale: 'zh', text: '說明', occurrence: 1}}];
+  assert.doesNotThrow(() => validate(x));
+  const cases = [
+    ['numeric verification', x => { x.skills.items[0].errata = [{...numeric(), verification: 'unverified'}]; }],
+    ['numeric kind verification', x => { x.skills.items[0].errata = [{...numeric(), kind: 'numeric', verification: 'unverified'}]; }],
+    ['verified value', x => { x.skills.items[0].errata = [{...text(), verification: 'verified'}]; }],
+    ['empty value', x => { x.skills.items[0].errata = [{...text(), verification: ''}]; }],
+    ['null value', x => { x.skills.items[0].errata = [{...text(), verification: null}]; }]
+  ];
+  for (const [label, mutate] of cases) { const y = data(); mutate(y); rejects(y, label); }
+  const old = data('1.2.0'); old.skills.items[0].errata = [{...numeric(), verification: 'unverified'}]; rejects(old, '1.2.0 verification');
+});
+
+// Scenario: An unverified text erratum is projected with and without an anchor. Purpose: Label the corrected wording so users see it is unverified.
+test('UnitT95_unverified_text_errata_are_labelled', () => {
+  const x = data(), item = x.skills.items[0];
+  item.errata = [{...text(), verification: 'unverified'}, text()];
+  validate(x);
+  assert.deepEqual(view.projectItem(item, x).errata, ['新說明（未經原始碼驗證）', '新說明']);
+  const y = data(), anchored = y.skills.items[0];
+  anchored.official.zh = '這是舊說明';
+  anchored.errata = [{...text(), verification: 'unverified', anchor: {field: 'official', locale: 'zh', text: '舊說明', occurrence: 1}}];
+  validate(y);
+  const model = view.projectItem(anchored, y);
+  assert.equal(model.anchoredErrata[0].corrected, '新說明（未經原始碼驗證）');
+  assert.equal(model.anchoredErrata[0].fallback, '新說明（未經原始碼驗證）');
+});
